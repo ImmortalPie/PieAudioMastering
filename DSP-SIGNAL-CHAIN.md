@@ -2,7 +2,7 @@
 
 ## Overview
 
-Web Audio Mastering is built around a **single canonical DSP chain** (`web/lib/dsp/chain.js`) shared by both the Web Worker (`web/workers/dsp-worker.js`) and the main-thread fallback (`web/ui/renderer.js`). Preview playback, waveform display, metering, and WAV export all use the exact same full-chain mastered buffer.
+PieAudioMastering is built around a **single canonical DSP chain** (`web/lib/dsp/chain.js`) shared by both the Web Worker (`web/workers/dsp-worker.js`) and the main-thread fallback (`web/ui/renderer.js`). Preview playback, waveform display, metering, and WAV export all use the exact same full-chain mastered buffer.
 
 ## Processing Architecture
 
