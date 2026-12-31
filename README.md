@@ -6,7 +6,9 @@ A standalone web app for mastering AI-generated music (Suno, Udio, etc.) or any 
 
 Brought to you by *stonedoubt* ![stonedoubt studio](web/logo-icon.png) *studio*
 
-![Web Audio Mastering](screenshot.png)
+| Start Screen | Active Mastering & Live Spectrogram |
+| :---: | :---: |
+| ![Web Audio Mastering - Start Screen](screenshot-start.png) | ![Web Audio Mastering - Active Session](screenshot.png) |
 
 ## Features
 
@@ -56,7 +58,7 @@ See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signa
 - **Preview / Export Parity:** Unified the Web Worker and main-thread fallback onto [web/lib/dsp/chain.js](web/lib/dsp/chain.js) so preview, metering, and WAV export stay consistent.
 - **Controls & Slider Parsing:** Fixed `targetLufs` to parse decimals (`parseFloat`) instead of integers, and fixed `stereoWidth` so `0%` (mono) is preserved instead of falling back to `100%` ([web/ui/controls.js](web/ui/controls.js)).
 - **Spectrogram Performance:** Removed the redundant `spectrogramBuffer` allocation and scrolled `ImageData` directly in [web/ui/spectrogram.js](web/ui/spectrogram.js).
-- **DSP & UI Cleanup:** Removed the unused `Auto Level` toggle and legacy DSP modules (`dynamic-leveler.js`, `multiband.js`, `saturation.js`, `transient.js`), and aligned default presets (`AI Fix` EQ + `Studio` 48kHz/24-bit).
+- **DSP & UI Cleanup:** Removed the unused `Auto Level` toggle and legacy DSP modules (`dynamic-leveler.js`, `multiband.js`, `saturation.js`, `transient.js`), aligned default presets (`AI Fix` EQ + `Studio` 48kHz/24-bit), replaced emoji icons with SVGs, and updated the layout to a 2×2 settings card grid with stacked full-width Loudness and EQ panels.
 - **Static Hosting Build:** Updated [vite.config.js](vite.config.js) to use relative asset paths (`./`) for any static host or subpath and keep the Vite cache in root `node_modules/.vite`.
 
 ## Usage
