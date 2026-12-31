@@ -840,18 +840,18 @@ button:active:not(:disabled) {
 .toggle-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 9px 0;
   font-size: 12.5px;
   color: var(--text-secondary);
   cursor: pointer;
   border-bottom: 1px solid var(--border-subtle);
   transition: color 0.15s;
-  gap: 10px;
+  gap: 16px;
 }
 
 .toggle-row span:first-child {
-  flex: 1;
+  flex: 0 0 145px;
   min-width: 0;
 }
 
@@ -996,12 +996,17 @@ button:active:not(:disabled) {
 .select-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 8px 0;
   font-size: 12.5px;
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-subtle);
-  gap: 8px;
+  gap: 16px;
+}
+
+.select-row span:first-child {
+  flex: 0 0 145px;
+  min-width: 0;
 }
 
 .select-row:last-child {

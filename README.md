@@ -8,7 +8,7 @@ Brought to you by *stonedoubt* ![stonedoubt studio](web/logo-icon.png) *studio*
 
 | Start Screen | Active Mastering & Live Spectrogram |
 | :---: | :---: |
-| ![Web Audio Mastering - Start Screen](docs/screenshot-start.png) | ![Web Audio Mastering - Active Session](docs/screenshot-active.png) |
+| ![Web Audio Mastering - Start Screen](docs/ui-start.png) | ![Web Audio Mastering - Active Session](docs/ui-active.png) |
 
 ## Features
 
