@@ -41,8 +41,9 @@ export class Fader {
   render() {
     const { width, height, label, color, orientation, showScale, showValue, unit, min, max } = this.options;
     const isVertical = orientation === 'vertical';
+    const isBipolar = min < 0 && max > 0;
     const trackThickness = 6;
-    const thumbSize = isVertical ? { w: 24, h: 10 } : { w: 10, h: 24 };
+    const thumbSize = isVertical ? { w: 26, h: 12 } : { w: 12, h: 26 };
 
     // Clear container and build DOM elements programmatically (safer than innerHTML)
     this.container.textContent = '';
@@ -118,7 +119,7 @@ export class Fader {
     track.className = 'fader-track';
     Object.assign(track.style, {
       position: 'absolute',
-      background: 'rgba(255,255,255,0.1)',
+      background: 'rgba(255,255,255,0.09)',
       borderRadius: `${trackThickness / 2}px`,
       cursor: 'pointer',
     });
@@ -138,6 +139,35 @@ export class Fader {
       });
     }
 
+    // Center 0dB tick mark for bipolar faders
+    if (isBipolar) {
+      const zeroNorm = (0 - min) / (max - min);
+      const zeroTick = document.createElement('div');
+      Object.assign(zeroTick.style, {
+        position: 'absolute',
+        background: 'rgba(255,255,255,0.22)',
+        pointerEvents: 'none',
+      });
+      if (isVertical) {
+        Object.assign(zeroTick.style, {
+          width: '16px',
+          height: '1px',
+          left: '50%',
+          bottom: `${zeroNorm * 100}%`,
+          transform: 'translateX(-50%)',
+        });
+      } else {
+        Object.assign(zeroTick.style, {
+          width: '1px',
+          height: '16px',
+          top: '50%',
+          left: `${zeroNorm * 100}%`,
+          transform: 'translateY(-50%)',
+        });
+      }
+      trackContainer.appendChild(zeroTick);
+    }
+
     // Fill
     const fill = document.createElement('div');
     fill.className = 'fader-fill';
@@ -145,8 +175,8 @@ export class Fader {
       position: 'absolute',
       background: color,
       borderRadius: `${trackThickness / 2}px`,
-      boxShadow: `0 0 8px ${color}40`,
-      transition: `${isVertical ? 'height' : 'width'} 0.05s ease-out`,
+      boxShadow: `0 0 8px ${color}45`,
+      transition: `${isVertical ? 'height, bottom' : 'width, left'} 0.05s ease-out`,
     });
     if (isVertical) {
       Object.assign(fill.style, { bottom: '0', left: '0', right: '0' });
@@ -163,11 +193,12 @@ export class Fader {
       position: 'absolute',
       width: `${thumbSize.w}px`,
       height: `${thumbSize.h}px`,
-      background: `linear-gradient(${isVertical ? '180deg' : '90deg'}, #666, #444)`,
-      borderRadius: '2px',
+      background: `linear-gradient(${isVertical ? '180deg' : '90deg'}, #323240, #20202a)`,
+      border: '1px solid rgba(255,255,255,0.22)',
+      borderRadius: '4px',
       cursor: this._thumbCursor,
-      boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
-      transition: 'bottom 0.05s ease-out, left 0.05s ease-out, box-shadow 0.1s',
+      boxShadow: '0 2px 6px rgba(0,0,0,0.55)',
+      transition: 'bottom 0.05s ease-out, left 0.05s ease-out, box-shadow 0.1s, border-color 0.1s',
     });
     if (isVertical) {
       thumb.style.left = '50%';
@@ -177,26 +208,25 @@ export class Fader {
       thumb.style.transform = 'translate(-50%, -50%)';
     }
 
-    // Grip lines
+    // Center indicator line
     const grip = document.createElement('div');
     Object.assign(grip.style, {
       position: 'absolute',
       top: '50%',
       left: '50%',
-      background: '#222',
+      background: color,
+      borderRadius: '1px',
       transform: 'translate(-50%, -50%)',
     });
     if (isVertical) {
       Object.assign(grip.style, {
-        width: '12px',
-        height: '1px',
-        boxShadow: '0 2px 0 #222, 0 -2px 0 #222',
+        width: '14px',
+        height: '2px',
       });
     } else {
       Object.assign(grip.style, {
-        width: '1px',
-        height: '12px',
-        boxShadow: '2px 0 0 #222, -2px 0 0 #222',
+        width: '2px',
+        height: '14px',
       });
     }
     thumb.appendChild(grip);
@@ -210,10 +240,11 @@ export class Fader {
       valueDisplay.className = 'fader-value';
       Object.assign(valueDisplay.style, {
         fontFamily: 'ui-monospace, monospace',
+        fontVariantNumeric: 'tabular-nums',
         fontSize: '11px',
         fontWeight: '500',
         color: controlTheme.text.value,
-        minWidth: '45px',
+        minWidth: '48px',
         textAlign: 'center',
       });
       wrapper.appendChild(valueDisplay);
@@ -367,10 +398,24 @@ export class Fader {
     const isVertical = orientation === 'vertical';
     const norm = (this.value - min) / (max - min);
 
-    // Update fill
-    if (isVertical) {
+    // Update fill (center-origin for bipolar faders, bottom/left-origin otherwise)
+    const isBipolar = min < 0 && max > 0;
+    if (isBipolar) {
+      const zeroNorm = (0 - min) / (max - min);
+      const start = Math.min(norm, zeroNorm) * 100;
+      const span = Math.abs(norm - zeroNorm) * 100;
+      if (isVertical) {
+        this.fill.style.bottom = `${start}%`;
+        this.fill.style.height = `${span}%`;
+      } else {
+        this.fill.style.left = `${start}%`;
+        this.fill.style.width = `${span}%`;
+      }
+    } else if (isVertical) {
+      this.fill.style.bottom = '0%';
       this.fill.style.height = `${norm * 100}%`;
     } else {
+      this.fill.style.left = '0%';
       this.fill.style.width = `${norm * 100}%`;
     }
 

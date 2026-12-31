@@ -23,18 +23,24 @@
       </div>
       <div class="header-right">
         <div class="checklist-mini">
-          <div class="check-item" id="mini-format"><span>●</span> WAV Ready</div>
+          <div class="check-item" id="mini-format"><span class="status-dot" aria-hidden="true"></span> WAV Ready</div>
         </div>
         <label class="tips-toggle">
           <input type="checkbox" id="showTips" checked>
-          <span>Show Tips</span>
+          <span>Tips</span>
         </label>
         <div class="header-export">
           <button id="processBtn" class="btn-process" disabled>
-            <span>🚀</span> Export WAV
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Export WAV</span>
           </button>
           <div class="info-wrapper">
-            <button class="btn-info" id="infoBtn">
+            <button class="btn-info" id="infoBtn" aria-label="About Web Audio Mastering">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="16" x2="12" y2="12" />
@@ -60,16 +66,38 @@
       <!-- File Drop Zone -->
       <div class="file-zone" id="dropZone">
         <div class="file-zone-content" id="fileZoneContent">
-          <div class="drop-icon">📂</div>
-          <p>Drop audio file here or</p>
-          <button id="selectFile" class="btn-select">Browse Files</button>
+          <div class="drop-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <div class="drop-copy">
+            <p class="drop-title">Drop an audio file here to start mastering</p>
+            <span class="file-types">MP3, WAV, FLAC, AAC, M4A, MP4</span>
+          </div>
+          <button id="selectFile" class="btn-select" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>Browse Files</span>
+          </button>
           <input type="file" id="fileInput" accept="audio/*,.mp3,.wav,.flac,.aac,.m4a,.mp4" hidden>
-          <span class="file-types">MP3, WAV, FLAC, AAC, M4A, MP4</span>
         </div>
         <div class="file-loaded hidden" id="fileLoaded">
           <div class="file-header">
             <div class="file-info-row">
-              <span class="file-icon">🎵</span>
+              <span class="file-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 18V5l12-2v13" />
+                  <circle cx="6" cy="18" r="3" />
+                  <circle cx="18" cy="16" r="3" />
+                </svg>
+              </span>
               <div class="file-details">
                 <span class="file-name" id="fileName">No file</span>
                 <span class="file-meta" id="fileMeta">--</span>
@@ -156,9 +184,7 @@
           </div>
 
           <!-- Spectrogram Panel -->
-          <div class="spectrogram-panel hidden" id="spectrogramContainer"
-            style="margin-top: 15px; border-radius: 6px; overflow: hidden; height: 300px; background: #000; border: 1px solid #333;">
-          </div>
+          <div class="spectrogram-panel hidden" id="spectrogramContainer"></div>
         </div>
       </div>
 

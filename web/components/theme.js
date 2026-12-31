@@ -5,7 +5,7 @@
 export const controlTheme = {
   // Functional colors for different control purposes
   functional: {
-    gain: '#22c55e',
+    gain: '#bcb1e7',
     filter: '#f59e0b',
     time: '#3b82f6',
     mix: '#a78bfa',
@@ -15,10 +15,10 @@ export const controlTheme = {
   },
 
   text: {
-    primary: '#e5e7eb',
-    secondary: '#9ca3af',
-    muted: '#6b7280',
-    value: '#ffffff',
+    primary: '#f4f4f6',
+    secondary: '#a1a1aa',
+    muted: '#71717a',
+    value: '#f4f4f6',
   },
 
   // Drag behavior
