@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2027-01-02
+
+### Added
+- **Standalone Windows Desktop `.exe` (`PieAudioMastering.exe`):** Added a zero-dependency, single-file Windows desktop packaging pipeline (`desktop/Launcher.cs`, `desktop/build-exe.ps1`, and `npm run build:exe`). Embeds the static `dist/` bundle and generated multi-resolution icon into a ~134 KB `.exe` that serves the app in-memory on `127.0.0.1`, launches a clean extension-free frameless app window in Edge/Chrome/Brave, focuses the existing window on duplicate launch, and exits cleanly when the window is closed.
+
 ## [1.4.2] - 2027-01-02
 
 ### Added

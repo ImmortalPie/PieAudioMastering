@@ -87,12 +87,23 @@ npm run dev
 # Build static web output (dist/)
 npm run build
 
+# Build standalone single-file Windows desktop executable (dist-desktop/PieAudioMastering.exe)
+npm run build:exe
+
 # Preview the production build locally
 npm run preview
 
 # Run DSP unit tests
 npm test
 ```
+
+## Windows Desktop App (Single-File `.exe`)
+
+You can download the pre-built single-file `PieAudioMastering.exe` from the [GitHub Releases](https://github.com/ImmortalPie/PieAudioMastering/releases) page, or build it locally on Windows with `npm run build:exe` (uses Windows' built-in `.NET Framework` compiler — no extra toolchains required).
+
+- **Zero dependencies:** Embeds the built static web app inside a single ~200–500 KB `.exe`, serves it locally in memory on `127.0.0.1`, and opens a clean frameless app window using Microsoft Edge (or Chrome/Brave).
+- **Full feature parity:** Audio decoding (MP3, WAV, FLAC, AAC, M4A, MP4), Web Workers, live spectrogram, and **Batch Folder** output folder picking all work offline.
+- **Note on SmartScreen:** Because the executable is unsigned, Windows may display a SmartScreen prompt on first launch (*More info → Run anyway*).
 ## Tech Stack
 
 - Vite 7 (build system)

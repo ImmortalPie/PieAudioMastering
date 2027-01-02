@@ -1,6 +1,6 @@
 {
   "name": "pie-audio-mastering",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Standalone web app for mastering AI-generated music (or any audio) to streaming-ready quality",
   "homepage": "https://github.com/ImmortalPie/PieAudioMastering",
   "repository": {
@@ -15,6 +15,7 @@
     "dev": "vite",
     "build:web": "vite build",
     "build": "vite build",
+    "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/build-exe.ps1",
     "preview": "vite preview",
     "test": "vitest run"
   },
