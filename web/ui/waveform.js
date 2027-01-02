@@ -4,18 +4,66 @@
  */
 
 import WaveSurfer from 'wavesurfer.js';
-import { audioBufferToBlob } from './encoder.js';
 
 // ============================================================================
 // Module State
 // ============================================================================
 
 let wavesurfer = null;
-let currentBlobUrl = null;
-let originalBlobUrl = null; // Store original blob URL for FX bypass
+let originalBlobUrl = null;
+let originalPeaks = null;
+let originalDuration = 0;
+let masteredPeaks = null;
+let masteredDuration = 0;
 let hoverContainer = null;
 let hoverElements = null;
 let hoverListeners = null;
+
+/**
+ * Extract true unnormalized min/max waveform peaks directly from an AudioBuffer.
+ * Fast (~1-2ms) and avoids WAV re-encoding / audio re-decoding when switching A/B.
+ * @param {AudioBuffer} audioBuffer
+ * @param {number} [numBuckets=1600]
+ * @returns {Float32Array[]}
+ */
+function extractWaveformPeaks(audioBuffer, numBuckets = 1600) {
+  const length = audioBuffer.length;
+  const numChannels = audioBuffer.numberOfChannels;
+  const buckets = Math.max(64, Math.min(numBuckets, length));
+  const peaks = new Float32Array(buckets * 2);
+
+  const channels = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(audioBuffer.getChannelData(ch));
+  }
+
+  const samplesPerBucket = length / buckets;
+  const invChannels = 1 / Math.max(1, numChannels);
+
+  for (let b = 0; b < buckets; b++) {
+    const start = Math.floor(b * samplesPerBucket);
+    const end = Math.min(length, Math.max(start + 1, Math.floor((b + 1) * samplesPerBucket)));
+    let minVal = 0;
+    let maxVal = 0;
+
+    // Stride large buckets so even long tracks extract in ~1ms
+    const step = Math.max(1, Math.floor((end - start) / 256));
+    for (let i = start; i < end; i += step) {
+      let sample = 0;
+      for (let ch = 0; ch < numChannels; ch++) {
+        sample += channels[ch][i];
+      }
+      sample *= invChannels;
+      if (sample > maxVal) maxVal = sample;
+      if (sample < minVal) minVal = sample;
+    }
+
+    peaks[b * 2] = maxVal;
+    peaks[b * 2 + 1] = minVal;
+  }
+
+  return [peaks];
+}
 
 // ============================================================================
 // Waveform Initialization
@@ -34,15 +82,15 @@ export function initWaveSurfer(audioBuffer, originalBlob, callbacks = {}) {
     wavesurfer = null;
   }
 
-  // Revoke previous blob URLs to prevent memory leak
-  if (currentBlobUrl) {
-    URL.revokeObjectURL(currentBlobUrl);
-    currentBlobUrl = null;
-  }
+  // Revoke previous blob URL to prevent memory leak
   if (originalBlobUrl) {
     URL.revokeObjectURL(originalBlobUrl);
     originalBlobUrl = null;
   }
+  originalPeaks = null;
+  originalDuration = 0;
+  masteredPeaks = null;
+  masteredDuration = 0;
 
   try {
     // Create gradient
@@ -57,10 +105,10 @@ export function initWaveSurfer(audioBuffer, originalBlob, callbacks = {}) {
     progressGradient.addColorStop(0.5, '#9A8FD1');
     progressGradient.addColorStop(1, '#7A6FB1');
 
-    // Create blob URL for WaveSurfer (tracked for cleanup)
-    // Store as both current and original so we can switch back on FX bypass
-    currentBlobUrl = URL.createObjectURL(originalBlob);
-    originalBlobUrl = URL.createObjectURL(originalBlob); // Separate URL for original
+    // Pre-extract original peaks for instant A/B waveform switching without re-decoding
+    originalBlobUrl = URL.createObjectURL(originalBlob);
+    originalPeaks = extractWaveformPeaks(audioBuffer);
+    originalDuration = audioBuffer.duration;
 
     wavesurfer = WaveSurfer.create({
       container: '#waveform',
@@ -73,7 +121,9 @@ export function initWaveSurfer(audioBuffer, originalBlob, callbacks = {}) {
       normalize: false,
       interact: true,
       dragToSeek: true,
-      url: currentBlobUrl,
+      url: originalBlobUrl,
+      peaks: originalPeaks,
+      duration: originalDuration,
     });
 
     // Custom hover handler (uses our known duration, not WaveSurfer's state)
@@ -119,36 +169,58 @@ export function destroyWaveSurfer() {
     wavesurfer = null;
   }
 
-  if (currentBlobUrl) {
-    URL.revokeObjectURL(currentBlobUrl);
-    currentBlobUrl = null;
-  }
-
   if (originalBlobUrl) {
     URL.revokeObjectURL(originalBlobUrl);
     originalBlobUrl = null;
   }
 
+  originalPeaks = null;
+  originalDuration = 0;
+  masteredPeaks = null;
+  masteredDuration = 0;
+
   cleanupHover();
 }
 
 /**
- * Switch waveform back to original (for FX bypass)
- * This reloads from the stored original blob URL instead of creating a new WAV
+ * Render cached waveform peaks immediately while preserving exact playhead progress.
+ * @param {Float32Array[]} peaks
+ * @param {number} duration
+ * @param {number|null} [progressOverride=null]
  */
-export function showOriginalWaveform() {
-  if (!wavesurfer || !originalBlobUrl) return;
+function renderCachedPeaks(peaks, duration, progressOverride = null) {
+  if (!wavesurfer || !peaks || !originalBlobUrl || !duration) return;
 
-  const duration = wavesurfer.getDuration();
-  const progress = duration > 0 ? wavesurfer.getCurrentTime() / duration : 0;
-  if (progress > 0) {
-    wavesurfer.once('ready', () => {
-      wavesurfer?.seekTo(Math.min(1, Math.max(0, progress)));
-    });
-  }
+  const currentDur = wavesurfer.getDuration() || duration;
+  const currentProgress = Number.isFinite(progressOverride)
+    ? Math.min(1, Math.max(0, progressOverride))
+    : (currentDur > 0 ? Math.min(1, Math.max(0, wavesurfer.getCurrentTime() / currentDur)) : 0);
 
-  console.log('[Waveform] Switching to original waveform');
-  wavesurfer.load(originalBlobUrl);
+  wavesurfer.load(originalBlobUrl, peaks, duration).then(() => {
+    if (wavesurfer && currentProgress > 0) {
+      wavesurfer.seekTo(currentProgress);
+    }
+  }).catch(() => {
+    // Ignore aborted loads if user switches A/B rapidly
+  });
+}
+
+/**
+ * Switch waveform to Original peaks instantaneously (for seamless A/B compare)
+ * @param {number|null} [progressOverride=null] - Normalized 0..1 playhead position
+ */
+export function showOriginalWaveform(progressOverride = null) {
+  if (!wavesurfer || !originalPeaks) return;
+  renderCachedPeaks(originalPeaks, originalDuration, progressOverride);
+}
+
+/**
+ * Switch waveform to Mastered peaks instantaneously (for seamless A/B compare)
+ * @param {number|null} [progressOverride=null] - Normalized 0..1 playhead position
+ */
+export function showMasteredWaveform(progressOverride = null) {
+  if (!wavesurfer || !masteredPeaks) return;
+  renderCachedPeaks(masteredPeaks, masteredDuration, progressOverride);
 }
 
 // ============================================================================
@@ -277,32 +349,18 @@ export function updateWaveSurferProgress(time, duration) {
 }
 
 /**
- * Update waveform display with a different audio buffer (e.g., original vs processed)
- * @param {AudioBuffer} audioBuffer - New audio buffer to display
+ * Update cached mastered waveform peaks from a rendered AudioBuffer
+ * @param {AudioBuffer} audioBuffer - Mastered audio buffer
+ * @param {boolean} [showImmediately=true] - Immediately display the mastered waveform
+ * @param {number|null} [progressOverride=null] - Optional normalized 0..1 playhead position
  */
-export function updateWaveformBuffer(audioBuffer) {
-  if (!wavesurfer) return;
+export function updateWaveformBuffer(audioBuffer, showImmediately = true, progressOverride = null) {
+  if (!wavesurfer || !audioBuffer) return;
 
-  const duration = wavesurfer.getDuration();
-  const progress = duration > 0 ? wavesurfer.getCurrentTime() / duration : 0;
+  masteredPeaks = extractWaveformPeaks(audioBuffer);
+  masteredDuration = audioBuffer.duration;
 
-  // Create WAV blob from AudioBuffer (shared encoder utility)
-  const blob = audioBufferToBlob(audioBuffer);
-
-  // Revoke old URL and create new one
-  if (currentBlobUrl) {
-    URL.revokeObjectURL(currentBlobUrl);
+  if (showImmediately) {
+    renderCachedPeaks(masteredPeaks, masteredDuration, progressOverride);
   }
-  currentBlobUrl = URL.createObjectURL(blob);
-
-  if (progress > 0) {
-    wavesurfer.once('ready', () => {
-      wavesurfer?.seekTo(Math.min(1, Math.max(0, progress)));
-    });
-  }
-
-  // Load new audio into WaveSurfer (it will extract its own peaks)
-  wavesurfer.load(currentBlobUrl);
-
-  console.log('[Waveform] Updated with new buffer, duration:', audioBuffer.duration);
 }

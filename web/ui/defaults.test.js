@@ -76,6 +76,11 @@ describe('UI & Batch Default Settings Consistency (Conservative V2)', () => {
     // Mono Bass tooltip references 120Hz (not 200Hz)
     expect(html).toContain('120Hz');
     expect(html).not.toContain('200Hz');
+
+    // Seamless A/B switcher (Original vs Mastered) present and disabled until chain renders
+    expect(html).toMatch(/id="abSwitcher"/);
+    expect(html).toMatch(/id="abOriginalBtn"[^>]*data-ab="original"[^>]*disabled/);
+    expect(html).toMatch(/id="abMasteredBtn"[^>]*class="ab-btn active"[^>]*data-ab="mastered"[^>]*disabled/);
   });
 
   it('batch.js delegates to shared applyDefaultSettings instead of conflicting hard-coded defaults', () => {

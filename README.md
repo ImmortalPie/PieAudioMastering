@@ -11,7 +11,7 @@ A standalone web app for mastering AI-generated music (Suno, Udio, etc.) or any 
 ## Features
 
 ### Playback & Analysis
-- **FX A/B (On/Off)** - Instant before/after comparison, with optional **Level Match** for fair loudness comparisons
+- **Seamless A/B Switcher (Original / Mastered)** - Once the mastering chain finishes rendering, switch back and forth between **A (Original)** and **B (Mastered)** at the exact same timestamp via sample-accurate dual lockstep playback with a 15 ms click-free crossfade (`A` = Original, `B` = Toggle A/B), plus optional **Level Match** for loudness-matched comparisons
 - **Waveform + Scrub** - Click-to-seek waveform and scrubber for fast navigation
 - **Spectrogram (Live)** - Real-time frequency heatmap (great for spotting harsh bands, resonances, and sub build-up while you tweak)
 - **Full-chain Metering** - Real-time stereo peak metering (FX ON reflects the mastering chain, including the final limiter ceiling)
@@ -50,6 +50,7 @@ See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signa
 ## What Changed in This Fork
 
 ### New Features & Architecture
+- **Seamless A/B Switcher:** Replaced the stop/restart FX bypass toggle with a segmented **A (Original) / B (Mastered)** switcher backed by dual lockstep `AudioBufferSourceNode` playback + 15 ms click-free crossfade and instant cached-peak waveform switching (unlocks as soon as the mastered chain finishes rendering).
 - **Conservative V2 Mastering Defaults:** Switched to a transparent default chain tailored for already-loud AI-generated audio (Suno, modern metalcore) — **Flat** EQ, `120 Hz` zero-phase Mono Bass, gentle **De-harsh** (`35%` adjustable intensity), **Clean Low End**, `-14 LUFS` normalization, `-1 dBTP` true-peak limiting, and `Studio` (`48 kHz / 24-bit`) output, with optional enhancements (`Add Air`, `Tape Warmth`, `Add Punch`, `Cut Mud`, `Glue Compression`, `AI Fix` EQ) kept available when needed.
 - **Standalone Web App:** Removed Electron desktop dependencies and build targets so the app runs purely as a lightweight static web app.
 - **Batch Folder Mastering:** Added local folder batch processing ([web/ui/batch.js](web/ui/batch.js)) to master multiple audio files in one pass, sharing the single canonical default-settings reset (`Flat` EQ + `Studio` `48 kHz / 24-bit`) with single-track mastering and exporting to a chosen output folder or browser downloads.
@@ -70,7 +71,7 @@ See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signa
 1. Drag & drop an audio file (MP3, WAV, FLAC, AAC, M4A)
 2. Preview with the built-in player
 3. Adjust EQ and mastering settings
-4. Toggle FX bypass to compare before/after
+4. Use the seamless **A (Original) / B (Mastered)** switcher (`A` / `B` keys) to compare at the exact same timestamp
 5. Click "Export Mastered WAV"
 
 ## Building from Source

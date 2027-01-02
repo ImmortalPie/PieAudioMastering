@@ -45,7 +45,8 @@ import {
   destroyWaveSurfer,
   updateWaveSurferProgress,
   updateWaveformBuffer,
-  showOriginalWaveform
+  showOriginalWaveform,
+  showMasteredWaveform
 } from './ui/index.js';
 import { spectrogram } from './ui/spectrogram.js';
 import { initBatchMastering } from './ui/batch.js';
@@ -58,7 +59,10 @@ let currentFile = null;
 
 const audioNodes = {
   context: null,
-  source: null,
+  masterSource: null,
+  originalSource: null,
+  masterGain: null,
+  originalGain: null,
   buffer: null,
   analyser: null,
   analyserL: null,
@@ -67,6 +71,8 @@ const audioNodes = {
   directMeterUpmix: null,
   gain: null
 };
+
+const AB_CROSSFADE_SEC = 0.015; // 15 ms click-free lockstep crossfade
 
 const fileState = {
   selectedFilePath: null,
@@ -109,7 +115,9 @@ const miniFormat = document.getElementById('mini-format');
 // Transport elements
 const playBtn = document.getElementById('playBtn');
 const stopBtn = document.getElementById('stopBtn');
-const bypassBtn = document.getElementById('bypassBtn');
+const abSwitcher = document.getElementById('abSwitcher');
+const abOriginalBtn = document.getElementById('abOriginalBtn');
+const abMasteredBtn = document.getElementById('abMasteredBtn');
 const levelMatchBtn = document.getElementById('levelMatchBtn');
 const currentTimeEl = document.getElementById('currentTime');
 const durationEl = document.getElementById('duration');
@@ -320,12 +328,133 @@ function createAudioChain() {
   audioNodes.gain = ctx.createGain();
   audioNodes.analyser.connect(audioNodes.gain);
   audioNodes.gain.connect(ctx.destination);
+
+  // Dual lockstep A/B gain buses feeding both spectrogram analyser and stereo meters
+  audioNodes.masterGain = ctx.createGain();
+  audioNodes.originalGain = ctx.createGain();
+  audioNodes.masterGain.gain.value = playerState.isBypassed ? 0 : 1;
+  audioNodes.originalGain.gain.value = playerState.isBypassed ? 1 : 0;
+
+  audioNodes.masterGain.connect(audioNodes.analyser);
+  audioNodes.originalGain.connect(audioNodes.analyser);
+  if (audioNodes.directMeterUpmix) {
+    audioNodes.masterGain.connect(audioNodes.directMeterUpmix);
+    audioNodes.originalGain.connect(audioNodes.directMeterUpmix);
+  }
 }
 
-function connectSourceToOutput(source) {
-  source.connect(audioNodes.analyser);
-  if (audioNodes.directMeterUpmix) {
-    source.connect(audioNodes.directMeterUpmix);
+function getCurrentPlaybackTime() {
+  if (playerState.isPlaying && audioNodes.context) {
+    const duration = getActivePlaybackBuffer()?.duration || fileState.originalBuffer?.duration || 0;
+    const raw = audioNodes.context.currentTime - playerState.startTime;
+    return Math.max(0, duration > 0 ? Math.min(raw, duration) : raw);
+  }
+  return playerState.pauseTime;
+}
+
+function getCurrentProgress() {
+  const duration = getActivePlaybackBuffer()?.duration || fileState.originalBuffer?.duration || 0;
+  return duration > 0 ? Math.min(1, Math.max(0, getCurrentPlaybackTime() / duration)) : 0;
+}
+
+function applyABGains(toOriginal, immediate = false) {
+  if (!audioNodes.context || !audioNodes.masterGain || !audioNodes.originalGain) return;
+  const now = audioNodes.context.currentTime;
+  const targetMaster = toOriginal ? 0 : 1;
+  const targetOriginal = toOriginal ? 1 : 0;
+
+  audioNodes.masterGain.gain.cancelScheduledValues(now);
+  audioNodes.originalGain.gain.cancelScheduledValues(now);
+
+  if (immediate) {
+    audioNodes.masterGain.gain.setValueAtTime(targetMaster, now);
+    audioNodes.originalGain.gain.setValueAtTime(targetOriginal, now);
+  } else {
+    audioNodes.masterGain.gain.setValueAtTime(audioNodes.masterGain.gain.value, now);
+    audioNodes.originalGain.gain.setValueAtTime(audioNodes.originalGain.gain.value, now);
+    audioNodes.masterGain.gain.linearRampToValueAtTime(targetMaster, now + AB_CROSSFADE_SEC);
+    audioNodes.originalGain.gain.linearRampToValueAtTime(targetOriginal, now + AB_CROSSFADE_SEC);
+  }
+}
+
+function updateABSwitcherUI() {
+  const masterReady = Boolean(fileState.cachedRenderBuffer);
+  if (abOriginalBtn) {
+    abOriginalBtn.disabled = !masterReady;
+    abOriginalBtn.classList.toggle('active', playerState.isBypassed);
+    abOriginalBtn.setAttribute('aria-pressed', String(playerState.isBypassed));
+  }
+  if (abMasteredBtn) {
+    abMasteredBtn.disabled = !masterReady;
+    abMasteredBtn.classList.toggle('active', !playerState.isBypassed);
+    abMasteredBtn.setAttribute('aria-pressed', String(!playerState.isBypassed));
+  }
+  if (abSwitcher) {
+    abSwitcher.title = masterReady
+      ? 'Seamless A/B compare at the same timestamp (A = Original, B = Toggle A/B)'
+      : 'Waiting for mastering chain to finish rendering...';
+  }
+}
+
+function getOriginalPlaybackBuffer() {
+  if (levelMatchBtn?.checked && fileState.normalizedBuffer) {
+    return fileState.normalizedBuffer;
+  }
+  return fileState.originalBuffer;
+}
+
+function stopSourceNode(source) {
+  if (!source) return;
+  try { source.onended = null; } catch (e) { /* ignore */ }
+  try { source.stop(); } catch (e) { /* ignore */ }
+  try { source.disconnect(); } catch (e) { /* ignore */ }
+}
+
+/**
+ * Hot-swap a single A or B source while playing without disturbing the other stream
+ * or losing timestamp alignment.
+ * @param {'master'|'original'} which
+ * @param {AudioBuffer} nextBuffer
+ */
+function hotSwapSource(which, nextBuffer) {
+  if (!playerState.isPlaying || !audioNodes.context || !nextBuffer) return;
+
+  const ctx = audioNodes.context;
+  const swapAt = ctx.currentTime + 0.008;
+  const offset = swapAt - playerState.startTime;
+  if (offset < 0 || offset >= nextBuffer.duration - 0.001) return;
+
+  const newSource = ctx.createBufferSource();
+  newSource.buffer = nextBuffer;
+
+  if (which === 'master') {
+    const oldMaster = audioNodes.masterSource;
+    newSource.connect(audioNodes.masterGain);
+    newSource.onended = () => {
+      if (playerState.isPlaying && audioNodes.masterSource === newSource) {
+        playerState.isPlaying = false;
+        updatePlayPauseIcon(false);
+        clearInterval(playerState.seekUpdateInterval);
+        stopMeterAnimation();
+      }
+    };
+    audioNodes.masterSource = newSource;
+    newSource.start(swapAt, offset);
+    if (oldMaster) {
+      try { oldMaster.onended = null; } catch (e) { /* ignore */ }
+      try { oldMaster.stop(swapAt); } catch (e) { /* ignore */ }
+      setTimeout(() => { try { oldMaster.disconnect(); } catch (e) { /* ignore */ } }, 50);
+    }
+  } else {
+    const oldOriginal = audioNodes.originalSource;
+    newSource.connect(audioNodes.originalGain);
+    audioNodes.originalSource = newSource;
+    newSource.start(swapAt, offset);
+    if (oldOriginal) {
+      try { oldOriginal.onended = null; } catch (e) { /* ignore */ }
+      try { oldOriginal.stop(swapAt); } catch (e) { /* ignore */ }
+      setTimeout(() => { try { oldOriginal.disconnect(); } catch (e) { /* ignore */ } }, 50);
+    }
   }
 }
 
@@ -408,19 +537,21 @@ function scheduleRenderToCache() {
           audioNodes.buffer = buffer;
         }
 
-        // Keep waveform synced with mastered audio automatically when FX is ON
-        if (!playerState.isBypassed) {
-          updateWaveformBuffer(buffer);
-        }
+        // Update cached mastered waveform peaks (show immediately if on Mastered)
+        updateWaveformBuffer(buffer, !playerState.isBypassed, getCurrentProgress());
 
         playBtn.disabled = false;
         stopBtn.disabled = false;
+        updateABSwitcherUI();
 
-        // Hot-swap active playback to the newly rendered master buffer
-        if (playerState.isPlaying && !playerState.isBypassed && audioNodes.context) {
-          const currentTime = audioNodes.context.currentTime - playerState.startTime;
-          playerState.pauseTime = Math.max(0, Math.min(currentTime, buffer.duration - 0.001));
-          playAudio();
+        // Seamlessly hot-swap the mastered stream in lockstep with Original if playing
+        if (playerState.isPlaying && audioNodes.context) {
+          if (audioNodes.masterSource) {
+            hotSwapSource('master', buffer);
+          } else {
+            playerState.pauseTime = getCurrentPlaybackTime();
+            playAudio();
+          }
         }
       }
     } catch (err) {
@@ -501,7 +632,7 @@ function startSeekTimer(playbackBuffer) {
   clearInterval(playerState.seekUpdateInterval);
   playerState.seekUpdateInterval = setInterval(() => {
     if (playerState.isPlaying && playbackBuffer && !playerState.isSeeking) {
-      const currentTime = audioNodes.context.currentTime - playerState.startTime;
+      const currentTime = Math.max(0, audioNodes.context.currentTime - playerState.startTime);
       if (currentTime >= playbackBuffer.duration) {
         stopAudio();
         stopMeterAnimation();
@@ -520,8 +651,10 @@ function startSeekTimer(playbackBuffer) {
 function playAudio() {
   if (!audioNodes.context) return;
 
-  const playbackBuffer = getActivePlaybackBuffer();
-  if (!playbackBuffer) return;
+  const masterBuf = fileState.cachedRenderBuffer || fileState.originalBuffer;
+  const originalBuf = getOriginalPlaybackBuffer();
+  const referenceBuf = getActivePlaybackBuffer() || masterBuf || originalBuf;
+  if (!referenceBuf) return;
 
   try {
     if (audioNodes.context.state === 'suspended') {
@@ -530,26 +663,48 @@ function playAudio() {
 
     stopAudio();
 
-    audioNodes.source = audioNodes.context.createBufferSource();
-    audioNodes.source.buffer = playbackBuffer;
-    connectSourceToOutput(audioNodes.source);
+    const ctx = audioNodes.context;
+    const duration = referenceBuf.duration;
+    const offset = Math.max(0, Math.min(playerState.pauseTime, duration - 0.001));
+    const startAt = ctx.currentTime + 0.005;
 
-    audioNodes.source.onended = () => {
-      if (playerState.isPlaying) {
-        playerState.isPlaying = false;
-        updatePlayPauseIcon(false);
-        clearInterval(playerState.seekUpdateInterval);
-        stopMeterAnimation();
-      }
-    };
+    // Start Mastered and Original in sample-accurate lockstep for click-free A/B switching
+    if (masterBuf && audioNodes.masterGain) {
+      const mSrc = ctx.createBufferSource();
+      mSrc.buffer = masterBuf;
+      mSrc.connect(audioNodes.masterGain);
+      mSrc.onended = () => {
+        if (playerState.isPlaying && audioNodes.masterSource === mSrc) {
+          playerState.isPlaying = false;
+          updatePlayPauseIcon(false);
+          clearInterval(playerState.seekUpdateInterval);
+          stopMeterAnimation();
+        }
+      };
+      audioNodes.masterSource = mSrc;
+    }
 
-    const offset = Math.max(0, Math.min(playerState.pauseTime, playbackBuffer.duration - 0.001));
-    playerState.startTime = audioNodes.context.currentTime - offset;
-    audioNodes.source.start(0, offset);
+    if (originalBuf && audioNodes.originalGain) {
+      const oSrc = ctx.createBufferSource();
+      oSrc.buffer = originalBuf;
+      oSrc.connect(audioNodes.originalGain);
+      audioNodes.originalSource = oSrc;
+    }
+
+    applyABGains(playerState.isBypassed, true);
+
+    playerState.startTime = startAt - offset;
+    if (audioNodes.masterSource) {
+      audioNodes.masterSource.start(startAt, offset);
+    }
+    if (audioNodes.originalSource && offset < originalBuf.duration - 0.001) {
+      audioNodes.originalSource.start(startAt, offset);
+    }
+
     playerState.isPlaying = true;
     updatePlayPauseIcon(true);
     startMeterAnimation();
-    startSeekTimer(playbackBuffer);
+    startSeekTimer(referenceBuf);
   } catch (err) {
     console.error('[Playback] Error in playAudio:', err);
     showToast(`Playback error: ${err.message}`, 'error');
@@ -559,20 +714,19 @@ function playAudio() {
 
 function pauseAudio() {
   if (!playerState.isPlaying) return;
-  playerState.pauseTime = audioNodes.context.currentTime - playerState.startTime;
+  playerState.pauseTime = getCurrentPlaybackTime();
   stopAudio();
   stopMeterAnimation();
 }
 
 function stopAudio() {
-  if (audioNodes.source) {
-    // Clear onended before stopping so a late event can't clobber restarted playback
-    const oldSource = audioNodes.source;
-    audioNodes.source = null;
-    try { oldSource.onended = null; } catch (e) { /* ignore */ }
-    try { oldSource.stop(); } catch (e) { /* ignore */ }
-    try { oldSource.disconnect(); } catch (e) { /* ignore */ }
-  }
+  const oldMaster = audioNodes.masterSource;
+  const oldOriginal = audioNodes.originalSource;
+  audioNodes.masterSource = null;
+  audioNodes.originalSource = null;
+  stopSourceNode(oldMaster);
+  stopSourceNode(oldOriginal);
+
   playerState.isPlaying = false;
   updatePlayPauseIcon(false);
   clearInterval(playerState.seekUpdateInterval);
@@ -675,7 +829,11 @@ async function loadAudioFile(file) {
       getBuffer: () => getActivePlaybackBuffer() || audioNodes.buffer
     });
 
-    // Enable export right away; Play unlocks as soon as the first master preview finishes
+    // Reset to Mastered side for each new track; A/B unlocks as soon as the chain finishes
+    playerState.isBypassed = false;
+    updateABSwitcherUI();
+
+    // Enable export right away; Play and A/B unlock as soon as the first master preview finishes
     playBtn.disabled = true;
     stopBtn.disabled = true;
     processBtn.disabled = false;
@@ -799,40 +957,52 @@ seekBar.addEventListener('input', () => {
   currentTimeEl.textContent = formatTime(parseFloat(seekBar.value));
 });
 
-bypassBtn.addEventListener('click', async () => {
-  playerState.isBypassed = !playerState.isBypassed;
-  const bypassLabel = bypassBtn.querySelector('.bypass-label');
-  if (bypassLabel) {
-    bypassLabel.textContent = playerState.isBypassed ? 'OFF' : 'FX';
-  }
-  bypassBtn.classList.toggle('active', playerState.isBypassed);
+async function setABMode(mode) {
+  if (!fileState.cachedRenderBuffer) return;
 
-  if (playerState.isBypassed) {
+  const toOriginal = mode === 'original';
+  if (playerState.isBypassed === toOriginal) return;
+
+  playerState.isBypassed = toOriginal;
+  updateABSwitcherUI();
+
+  // Instant 15 ms lockstep crossfade — zero stop/restart, exact same timestamp!
+  applyABGains(toOriginal, false);
+
+  const progress = getCurrentProgress();
+  if (toOriginal) {
+    showOriginalWaveform(progress);
     if (levelMatchBtn?.checked && !fileState.normalizedBuffer) {
-      await ensureNormalizedBuffer();
+      const normalized = await ensureNormalizedBuffer();
+      if (normalized && playerState.isPlaying && levelMatchBtn?.checked) {
+        hotSwapSource('original', normalized);
+      }
     }
-    showOriginalWaveform();
-  } else if (fileState.cachedRenderBuffer) {
-    updateWaveformBuffer(fileState.cachedRenderBuffer);
+  } else {
+    showMasteredWaveform(progress);
   }
+}
 
-  if (playerState.isPlaying) {
-    playerState.pauseTime = audioNodes.context.currentTime - playerState.startTime;
-    playAudio();
-  }
-});
+if (abOriginalBtn) {
+  abOriginalBtn.addEventListener('click', () => setABMode('original'));
+}
+if (abMasteredBtn) {
+  abMasteredBtn.addEventListener('click', () => setABMode('mastered'));
+}
 
 levelMatchBtn.addEventListener('change', async () => {
-  if (levelMatchBtn.checked && fileState.originalBuffer) {
-    await ensureNormalizedBuffer();
-  }
-  if (playerState.isBypassed && playerState.isPlaying) {
-    playerState.pauseTime = audioNodes.context.currentTime - playerState.startTime;
-    playAudio();
+  if (!fileState.originalBuffer) return;
+  if (levelMatchBtn.checked) {
+    const normalized = await ensureNormalizedBuffer();
+    if (normalized && playerState.isPlaying) {
+      hotSwapSource('original', normalized);
+    }
+  } else if (playerState.isPlaying) {
+    hotSwapSource('original', fileState.originalBuffer);
   }
 });
 
-// Keyboard shortcuts: Space (Play/Pause), S (Stop), B (FX Bypass A/B)
+// Keyboard shortcuts: Space (Play/Pause), S (Stop), A (Original), B (Toggle A/B)
 document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (!fileState.originalBuffer || isProcessing) return;
@@ -857,9 +1027,14 @@ document.addEventListener('keydown', (e) => {
     if (stopBtn.disabled) return;
     e.preventDefault();
     stopAndResetPlayback();
-  } else if (e.code === 'KeyB') {
+  } else if (e.code === 'KeyA') {
+    if (!fileState.cachedRenderBuffer) return;
     e.preventDefault();
-    bypassBtn.click();
+    setABMode('original');
+  } else if (e.code === 'KeyB') {
+    if (!fileState.cachedRenderBuffer) return;
+    e.preventDefault();
+    setABMode(playerState.isBypassed ? 'mastered' : 'original');
   }
 });
 
@@ -1101,7 +1276,11 @@ targetLufsSlider.addEventListener('input', () => {
     scheduleRenderToCache();
   }
   if (levelMatchBtn?.checked && fileState.originalBuffer) {
-    ensureNormalizedBuffer();
+    ensureNormalizedBuffer().then((normalized) => {
+      if (normalized && playerState.isPlaying && levelMatchBtn?.checked) {
+        hotSwapSource('original', normalized);
+      }
+    });
   }
 });
 
@@ -1181,9 +1360,10 @@ window.addEventListener('beforeunload', () => {
     clearInterval(playerState.seekUpdateInterval);
     playerState.seekUpdateInterval = null;
   }
-  if (audioNodes.source) {
-    try { audioNodes.source.stop(); } catch (e) { /* ignore */ }
-  }
+  stopSourceNode(audioNodes.masterSource);
+  stopSourceNode(audioNodes.originalSource);
+  audioNodes.masterSource = null;
+  audioNodes.originalSource = null;
   destroyWaveSurfer();
 
   Object.keys(faders).forEach(key => {

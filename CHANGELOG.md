@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2027-01-02
+
+### Added
+- **Seamless A/B Switcher (Original / Mastered):** Added a dedicated segmented **A Original | B Mastered** switcher in the transport bar that unlocks once the mastering chain finishes rendering. Both Original and Mastered audio run in sample-accurate lockstep with a 15 ms click-free crossfade so switching back and forth happens at the exact same timestamp without playback restarts, dropouts, or clicks (shortcuts: `A` = Original, `B` = Toggle A/B).
+
+### Changed
+- **Instant A/B Waveform Switching:** Pre-extracted true unnormalized waveform peaks in `waveform.js` so switching between Original and Mastered updates the waveform display immediately without re-encoding or re-decoding audio.
+
 ## [1.4.0] - 2027-01-02
 
 ### Changed

@@ -12,10 +12,12 @@ The app maintains up to three buffers:
 - `cachedRenderBuffer`: full-chain mastered buffer used for FX ON preview, metering, waveform display, and instant WAV export reuse
 - `normalizedBuffer`: lazily computed LUFS-normalized copy created only if **Lvl Match** is enabled for FX OFF bypass comparisons
 
-## Playback Routing (FX Toggle)
+## Playback Routing (Seamless A/B Switcher)
 
-- **FX ON (Master Preview):** `cachedRenderBuffer` → analyser/meter → output
-- **FX OFF (Bypass):**
+Both streams run in sample-accurate lockstep (`masterSource → masterGain`, `originalSource → originalGain`) feeding the shared spectrogram analyser and stereo peak meters, with a 15 ms click-free crossfade when switching between **A (Original)** and **B (Mastered)** at the exact same timestamp:
+
+- **B — Mastered:** `cachedRenderBuffer` (`masterGain = 1`, `originalGain = 0`) → analyser/meter → output
+- **A — Original:** (`masterGain = 0`, `originalGain = 1`)
   - **Lvl Match OFF (default):** `originalBuffer` → analyser/meter → output
   - **Lvl Match ON:** `normalizedBuffer` → analyser/meter → output
 

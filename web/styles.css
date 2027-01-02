@@ -666,26 +666,80 @@ button:active:not(:disabled) {
   letter-spacing: 0.02em;
 }
 
-/* FX button: active when NOT bypassed, dimmed when bypassed (.active) */
-#bypassBtn {
+/* Seamless A/B Switcher (Original vs Mastered) */
+.ab-switcher {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.ab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.ab-btn:hover:not(:disabled):not(.active) {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ab-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  color: currentColor;
+}
+
+#abOriginalBtn.active {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.48);
+}
+
+#abOriginalBtn.active .ab-badge {
+  background: rgba(245, 158, 11, 0.32);
+  color: #fef3c7;
+}
+
+#abMasteredBtn.active {
   color: var(--theme-accent-strong);
   background: var(--theme-accent-soft);
-  border-color: rgba(188, 177, 231, 0.3);
+  border-color: rgba(188, 177, 231, 0.42);
 }
 
-#bypassBtn:hover:not(:disabled) {
-  background: rgba(188, 177, 231, 0.2);
-  border-color: var(--theme-accent-border);
-}
-
-#bypassBtn.active {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: var(--border);
-  color: var(--text-muted);
-}
-
-#bypassBtn.active svg {
-  opacity: 0.45;
+#abMasteredBtn.active .ab-badge {
+  background: rgba(188, 177, 231, 0.28);
+  color: #ffffff;
 }
 
 /* Spectrogram toggle */
