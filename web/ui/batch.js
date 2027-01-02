@@ -58,6 +58,7 @@ export function initBatchMastering() {
   };
 
   const headerExport = document.querySelector('.header-export');
+  const runBtn = document.getElementById('runBtn');
   const processBtn = document.getElementById('processBtn');
   const fileInputEl = document.getElementById('fileInput');
   const fileNameEl = document.getElementById('fileName');
@@ -71,14 +72,14 @@ export function initBatchMastering() {
   };
 
   let batchToggleBtn = null;
-  if (headerExport && processBtn) {
+  if (headerExport && (runBtn || processBtn)) {
     batchToggleBtn = document.createElement('button');
     batchToggleBtn.type = 'button';
     batchToggleBtn.id = 'batchToggleBtn';
     batchToggleBtn.className = 'batch-toggle-btn';
     batchToggleBtn.innerHTML = `${ICONS.folder}<span>Batch Folder</span>`;
     batchToggleBtn.title = 'Batch master an entire local folder of audio files';
-    headerExport.insertBefore(batchToggleBtn, processBtn);
+    headerExport.insertBefore(batchToggleBtn, runBtn || processBtn);
   }
 
   let batchPanel = null;

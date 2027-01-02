@@ -77,7 +77,11 @@ describe('UI & Batch Default Settings Consistency (Conservative V2)', () => {
     expect(html).toContain('120Hz');
     expect(html).not.toContain('200Hz');
 
-    // Seamless A/B switcher (Original vs Mastered) present and disabled until chain renders
+    // Seamless A/B switcher (Original vs Mastered) and Run / Run & Export buttons
+    expect(html).toMatch(/id="runBtn"[^>]*disabled/);
+    expect(html).toMatch(/id="processBtn"[^>]*disabled/);
+    expect(html).toContain('<span>Run</span>');
+    expect(html).toContain('<span>Run &amp; Export</span>');
     expect(html).toMatch(/id="abSwitcher"/);
     expect(html).toMatch(/id="abOriginalBtn"[^>]*data-ab="original"[^>]*disabled/);
     expect(html).toMatch(/id="abMasteredBtn"[^>]*class="ab-btn active"[^>]*data-ab="mastered"[^>]*disabled/);

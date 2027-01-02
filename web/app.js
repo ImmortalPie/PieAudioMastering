@@ -107,6 +107,7 @@ const fileName = document.getElementById('fileName');
 const fileMeta = document.getElementById('fileMeta');
 const dcOffsetBadge = document.getElementById('dcOffsetBadge');
 const dropZone = document.getElementById('dropZone');
+const runBtn = document.getElementById('runBtn');
 const processBtn = document.getElementById('processBtn');
 const statusMessage = document.getElementById('statusMessage');
 const seekBar = document.getElementById('seekBar');
@@ -392,8 +393,29 @@ function updateABSwitcherUI() {
   if (abSwitcher) {
     abSwitcher.title = masterReady
       ? 'Seamless A/B compare at the same timestamp (A = Original, B = Toggle A/B)'
-      : 'Waiting for mastering chain to finish rendering...';
+      : 'Click Run to process the mastering chain and unlock A/B compare';
   }
+}
+
+function updateRunButtonState() {
+  if (!runBtn) return;
+  const hasFile = Boolean(fileState.originalBuffer);
+  runBtn.disabled = !hasFile || isProcessing;
+
+  if (!hasFile) {
+    runBtn.classList.remove('needs-run');
+    return;
+  }
+
+  const currentKey = getDspSettingsKey(getCurrentSettings());
+  const isUpToDate = Boolean(
+    fileState.cachedRenderBuffer &&
+    fileState.cachedRenderSettingsKey === currentKey
+  );
+  runBtn.classList.toggle('needs-run', !isUpToDate);
+  runBtn.title = isUpToDate
+    ? 'Mastered preview matches current settings (click to re-run)'
+    : 'Run the mastering chain without downloading so you can A/B compare Original vs Mastered';
 }
 
 function getOriginalPlaybackBuffer() {
@@ -430,14 +452,6 @@ function hotSwapSource(which, nextBuffer) {
   if (which === 'master') {
     const oldMaster = audioNodes.masterSource;
     newSource.connect(audioNodes.masterGain);
-    newSource.onended = () => {
-      if (playerState.isPlaying && audioNodes.masterSource === newSource) {
-        playerState.isPlaying = false;
-        updatePlayPauseIcon(false);
-        clearInterval(playerState.seekUpdateInterval);
-        stopMeterAnimation();
-      }
-    };
     audioNodes.masterSource = newSource;
     newSource.start(swapAt, offset);
     if (oldMaster) {
@@ -448,6 +462,14 @@ function hotSwapSource(which, nextBuffer) {
   } else {
     const oldOriginal = audioNodes.originalSource;
     newSource.connect(audioNodes.originalGain);
+    newSource.onended = () => {
+      if (playerState.isPlaying && audioNodes.originalSource === newSource) {
+        playerState.isPlaying = false;
+        updatePlayPauseIcon(false);
+        clearInterval(playerState.seekUpdateInterval);
+        stopMeterAnimation();
+      }
+    };
     audioNodes.originalSource = newSource;
     newSource.start(swapAt, offset);
     if (oldOriginal) {
@@ -459,116 +481,98 @@ function hotSwapSource(which, nextBuffer) {
 }
 
 // ============================================================================
-// Cached Full-Chain Render (Export-Parity Preview)
+// On-Demand Full-Chain Render (Export-Parity Preview for Run & Run & Export)
 // ============================================================================
 
-let cacheRenderTimeout = null;
-let cacheRenderQueued = false;
-const CACHE_RENDER_DEBOUNCE_MS = 400;
+function markSettingsChanged() {
+  updateRunButtonState();
+}
 
-function scheduleRenderToCache() {
-  if (!fileState.originalBuffer) return;
+/**
+ * Commit a freshly rendered master buffer to cache, waveform, metering, and A/B playback.
+ * @param {AudioBuffer} buffer
+ * @param {number} lufs
+ * @param {string} settingsKey
+ * @param {{ switchToMastered?: boolean }} [opts]
+ */
+function applyRenderedMasterBuffer(buffer, lufs, settingsKey, { switchToMastered = true } = {}) {
+  fileState.cachedRenderBuffer = buffer;
+  fileState.cachedRenderLufs = lufs;
+  fileState.cachedRenderSettingsKey = settingsKey;
 
-  if (cacheRenderTimeout) {
-    clearTimeout(cacheRenderTimeout);
+  if (outputLufsDisplay && Number.isFinite(lufs)) {
+    outputLufsDisplay.textContent = `${lufs.toFixed(1)} LUFS`;
   }
 
-  fileState.cacheRenderVersion++;
-  const thisVersion = fileState.cacheRenderVersion;
-
-  if (outputLufsDisplay) {
-    outputLufsDisplay.textContent = '... LUFS';
+  if (switchToMastered) {
+    playerState.isBypassed = false;
   }
 
-  cacheRenderTimeout = setTimeout(async () => {
-    cacheRenderTimeout = null;
-    if (!fileState.originalBuffer) return;
-    if (fileState.isRenderingCache) {
-      cacheRenderQueued = true;
-      return;
+  if (!playerState.isPlaying) {
+    audioNodes.buffer = playerState.isBypassed ? getOriginalPlaybackBuffer() : buffer;
+  }
+
+  // Update cached mastered waveform peaks (show immediately if on Mastered)
+  updateWaveformBuffer(buffer, !playerState.isBypassed, getCurrentProgress());
+  updateABSwitcherUI();
+  updateRunButtonState();
+
+  // Seamlessly lockstep hot-swap the mastered stream and crossfade if playing
+  if (playerState.isPlaying && audioNodes.context) {
+    hotSwapSource('master', buffer);
+    if (switchToMastered) {
+      applyABGains(false, false);
     }
+  }
+}
 
-    cacheRenderQueued = false;
-    fileState.isRenderingCache = true;
+/**
+ * Run the canonical mastering chain once (Worker with main-thread fallback) and cache it.
+ * @param {Object} settings
+ * @param {(percent: number, text: string) => void} updateProgress
+ * @param {{ progressStart?: number, progressSpan?: number, switchToMastered?: boolean }} [opts]
+ * @returns {Promise<{ buffer: AudioBuffer, lufs: number }>}
+ */
+async function renderMasterForSession(settings, updateProgress, opts = {}) {
+  const { progressStart = 5, progressSpan = 90, switchToMastered = true } = opts;
+  const settingsKey = getDspSettingsKey(settings);
+  const dspWorker = getDSPWorker();
+  let buffer;
+  let lufs;
 
+  if (dspWorker && dspWorker.isReady) {
     try {
-      const settings = getCurrentSettings();
-      const settingsKey = getDspSettingsKey(settings);
-      const dspWorker = getDSPWorker();
-      let buffer, lufs;
-
-      if (dspWorker && dspWorker.isReady) {
-        try {
-          const result = await dspWorker.renderFullChain(
-            fileState.originalBuffer,
-            settings,
-            'export',
-            (progress) => {
-              const percent = Math.round(progress * 100);
-              if (outputLufsDisplay && progress < 1) {
-                outputLufsDisplay.textContent = `${percent}%`;
-              }
-            }
-          );
-          buffer = result.audioBuffer;
-          lufs = result.lufs;
-        } catch (workerErr) {
-          console.warn('[Cache] Worker render failed, falling back to main thread:', workerErr);
-          const result = await renderToAudioBuffer(fileState.originalBuffer, settings, 'export');
-          buffer = result.buffer;
-          lufs = result.lufs;
-        }
-      } else {
-        const result = await renderToAudioBuffer(fileState.originalBuffer, settings, 'export');
-        buffer = result.buffer;
-        lufs = result.lufs;
-      }
-
-      if (thisVersion === fileState.cacheRenderVersion) {
-        fileState.cachedRenderBuffer = buffer;
-        fileState.cachedRenderLufs = lufs;
-        fileState.cachedRenderSettingsKey = settingsKey;
-
-        if (outputLufsDisplay) {
-          outputLufsDisplay.textContent = `${lufs.toFixed(1)} LUFS`;
-        }
-
-        if (!playerState.isPlaying) {
-          audioNodes.buffer = buffer;
-        }
-
-        // Update cached mastered waveform peaks (show immediately if on Mastered)
-        updateWaveformBuffer(buffer, !playerState.isBypassed, getCurrentProgress());
-
-        playBtn.disabled = false;
-        stopBtn.disabled = false;
-        updateABSwitcherUI();
-
-        // Seamlessly hot-swap the mastered stream in lockstep with Original if playing
-        if (playerState.isPlaying && audioNodes.context) {
-          if (audioNodes.masterSource) {
-            hotSwapSource('master', buffer);
-          } else {
-            playerState.pauseTime = getCurrentPlaybackTime();
-            playAudio();
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[Cache] Render error:', err);
-      if (outputLufsDisplay) {
-        outputLufsDisplay.textContent = '-- LUFS';
-      }
-      playBtn.disabled = false;
-      stopBtn.disabled = false;
-    } finally {
-      fileState.isRenderingCache = false;
-      if (cacheRenderQueued && fileState.originalBuffer) {
-        cacheRenderQueued = false;
-        scheduleRenderToCache();
-      }
+      const result = await dspWorker.renderFullChain(
+        fileState.originalBuffer,
+        settings,
+        'export',
+        (progress, status) => updateProgress(Math.round(progressStart + progress * progressSpan), status)
+      );
+      if (processingCancelled) throw new Error('Cancelled');
+      buffer = result.audioBuffer;
+      lufs = result.lufs;
+    } catch (workerErr) {
+      if (processingCancelled || workerErr?.message === 'Cancelled') throw workerErr;
+      console.warn('[Master] Worker render failed, falling back to main thread:', workerErr);
+      updateProgress(progressStart + 5, 'Rendering audio...');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (processingCancelled) throw new Error('Cancelled');
+      const result = await renderToAudioBuffer(fileState.originalBuffer, settings, 'export');
+      buffer = result.buffer;
+      lufs = result.lufs;
     }
-  }, CACHE_RENDER_DEBOUNCE_MS);
+  } else {
+    updateProgress(progressStart + 5, 'Rendering audio...');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (processingCancelled) throw new Error('Cancelled');
+    const result = await renderToAudioBuffer(fileState.originalBuffer, settings, 'export');
+    buffer = result.buffer;
+    lufs = result.lufs;
+  }
+
+  if (processingCancelled) throw new Error('Cancelled');
+  applyRenderedMasterBuffer(buffer, lufs, settingsKey, { switchToMastered });
+  return { buffer, lufs };
 }
 
 /**
@@ -651,9 +655,9 @@ function startSeekTimer(playbackBuffer) {
 function playAudio() {
   if (!audioNodes.context) return;
 
-  const masterBuf = fileState.cachedRenderBuffer || fileState.originalBuffer;
+  const masterBuf = fileState.cachedRenderBuffer;
   const originalBuf = getOriginalPlaybackBuffer();
-  const referenceBuf = getActivePlaybackBuffer() || masterBuf || originalBuf;
+  const referenceBuf = getActivePlaybackBuffer() || originalBuf || masterBuf;
   if (!referenceBuf) return;
 
   try {
@@ -668,19 +672,11 @@ function playAudio() {
     const offset = Math.max(0, Math.min(playerState.pauseTime, duration - 0.001));
     const startAt = ctx.currentTime + 0.005;
 
-    // Start Mastered and Original in sample-accurate lockstep for click-free A/B switching
+    // Start Original (always present) and Mastered (once Run) in sample-accurate lockstep
     if (masterBuf && audioNodes.masterGain) {
       const mSrc = ctx.createBufferSource();
       mSrc.buffer = masterBuf;
       mSrc.connect(audioNodes.masterGain);
-      mSrc.onended = () => {
-        if (playerState.isPlaying && audioNodes.masterSource === mSrc) {
-          playerState.isPlaying = false;
-          updatePlayPauseIcon(false);
-          clearInterval(playerState.seekUpdateInterval);
-          stopMeterAnimation();
-        }
-      };
       audioNodes.masterSource = mSrc;
     }
 
@@ -688,13 +684,22 @@ function playAudio() {
       const oSrc = ctx.createBufferSource();
       oSrc.buffer = originalBuf;
       oSrc.connect(audioNodes.originalGain);
+      oSrc.onended = () => {
+        if (playerState.isPlaying && audioNodes.originalSource === oSrc) {
+          playerState.isPlaying = false;
+          updatePlayPauseIcon(false);
+          clearInterval(playerState.seekUpdateInterval);
+          stopMeterAnimation();
+        }
+      };
       audioNodes.originalSource = oSrc;
     }
 
-    applyABGains(playerState.isBypassed, true);
+    const listenOriginal = playerState.isBypassed || !masterBuf;
+    applyABGains(listenOriginal, true);
 
     playerState.startTime = startAt - offset;
-    if (audioNodes.masterSource) {
+    if (audioNodes.masterSource && offset < masterBuf.duration - 0.001) {
       audioNodes.masterSource.start(startAt, offset);
     }
     if (audioNodes.originalSource && offset < originalBuf.duration - 0.001) {
@@ -829,18 +834,20 @@ async function loadAudioFile(file) {
       getBuffer: () => getActivePlaybackBuffer() || audioNodes.buffer
     });
 
-    // Reset to Mastered side for each new track; A/B unlocks as soon as the chain finishes
-    playerState.isBypassed = false;
+    // Start on Original until the user clicks Run (or Run & Export) to process the chain
+    playerState.isBypassed = true;
+    if (outputLufsDisplay) {
+      outputLufsDisplay.textContent = '-- LUFS';
+    }
     updateABSwitcherUI();
 
-    // Enable export right away; Play and A/B unlock as soon as the first master preview finishes
-    playBtn.disabled = true;
-    stopBtn.disabled = true;
+    // Unlock playback of Original, Run, and Run & Export immediately
+    playBtn.disabled = false;
+    stopBtn.disabled = false;
     processBtn.disabled = false;
+    updateRunButtonState();
     document.body.classList.add('audio-loaded');
 
-    // Kick off a single background master render (and lazy level-match only if checked)
-    scheduleRenderToCache();
     if (levelMatchBtn?.checked) {
       ensureNormalizedBuffer();
     }
@@ -1059,14 +1066,75 @@ async function cancelProcessing() {
 
 modalCancelBtn.addEventListener('click', cancelProcessing);
 
+if (runBtn) {
+  runBtn.addEventListener('click', async () => {
+    if (!fileState.originalBuffer) {
+      showToast('✗ No audio loaded', 'error');
+      return;
+    }
+    if (isProcessing) return;
+
+    isProcessing = true;
+    processingCancelled = false;
+    runBtn.disabled = true;
+    processBtn.disabled = true;
+    modalCancelBtn.disabled = false;
+
+    processingPromise = runMasteringOnly();
+    await processingPromise;
+    processingPromise = null;
+  });
+}
+
+async function runMasteringOnly() {
+  const settings = getCurrentSettings();
+  const updateProgress = (percent, text) => {
+    showLoadingModal(text || 'Mastering...', percent, true);
+  };
+
+  try {
+    showLoadingModal('Preparing audio...', 2, true);
+    if (processingCancelled) throw new Error('Cancelled');
+    if (!fileState.originalBuffer) throw new Error('Audio buffer was unloaded during processing');
+
+    await renderMasterForSession(settings, updateProgress, {
+      progressStart: 5,
+      progressSpan: 92,
+      switchToMastered: true
+    });
+
+    if (processingCancelled) throw new Error('Cancelled');
+
+    showLoadingModal('Complete!', 100, false);
+    setTimeout(() => {
+      hideLoadingModal();
+      showToast('✓ Mastering complete! Use A / B to compare Original vs Mastered.', 'success');
+    }, 220);
+  } catch (error) {
+    hideLoadingModal();
+    if (processingCancelled || error.message === 'Cancelled') {
+      showToast('Mastering cancelled.');
+    } else {
+      console.error('Mastering error:', error);
+      showToast(`✗ Error: ${error.message || error}`, 'error');
+    }
+  }
+
+  isProcessing = false;
+  processBtn.disabled = !fileState.originalBuffer;
+  updateRunButtonState();
+}
+
 processBtn.addEventListener('click', async () => {
   if (!fileState.originalBuffer) {
     showToast('✗ No audio loaded', 'error');
     return;
   }
+  if (isProcessing) return;
 
   isProcessing = true;
   processingCancelled = false;
+  if (runBtn) runBtn.disabled = true;
   processBtn.disabled = true;
   modalCancelBtn.disabled = false;
 
@@ -1083,20 +1151,23 @@ async function processAudio() {
 
   if (![44100, 48000].includes(parsedSampleRate)) {
     showToast('Invalid sample rate', 'error');
-    processBtn.disabled = false;
     isProcessing = false;
+    processBtn.disabled = false;
+    updateRunButtonState();
     return;
   }
   if (![16, 24].includes(parsedBitDepth)) {
     showToast('Invalid bit depth', 'error');
-    processBtn.disabled = false;
     isProcessing = false;
+    processBtn.disabled = false;
+    updateRunButtonState();
     return;
   }
   if (parsedStereoWidth < 0 || parsedStereoWidth > 200) {
     showToast('Invalid stereo width', 'error');
-    processBtn.disabled = false;
     isProcessing = false;
+    processBtn.disabled = false;
+    updateRunButtonState();
     return;
   }
 
@@ -1117,8 +1188,6 @@ async function processAudio() {
     const exportDspKey = getDspSettingsKey(settings);
     const canReuseCache = Boolean(
       fileState.cachedRenderBuffer &&
-      !fileState.isRenderingCache &&
-      !cacheRenderTimeout &&
       fileState.cachedRenderSettingsKey === exportDspKey
     );
 
@@ -1131,26 +1200,16 @@ async function processAudio() {
       updateProgress(50, 'Using mastered buffer...');
     } else {
       showLoadingModal('Rendering audio...', 5, true);
-      const dspWorker = getDSPWorker();
-
-      if (dspWorker && dspWorker.isReady) {
-        try {
-          const result = await dspWorker.renderFullChain(
-            fileState.originalBuffer,
-            settings,
-            'export',
-            (progress, status) => updateProgress(Math.round(5 + progress * 75), status)
-          );
-          if (processingCancelled) throw new Error('Cancelled');
-          masteredBuffer = result.audioBuffer;
-        } catch (workerErr) {
-          if (processingCancelled || workerErr?.message === 'Cancelled') throw workerErr;
-          console.warn('[Export] Worker render failed, falling back to main thread:', workerErr);
-          outputData = await renderOffline(fileState.originalBuffer, settings, updateProgress, {
-            shouldCancel: () => processingCancelled
-          });
-        }
-      } else {
+      try {
+        const rendered = await renderMasterForSession(settings, updateProgress, {
+          progressStart: 5,
+          progressSpan: 75,
+          switchToMastered: true
+        });
+        masteredBuffer = rendered.buffer;
+      } catch (renderErr) {
+        if (processingCancelled || renderErr?.message === 'Cancelled') throw renderErr;
+        console.warn('[Export] Falling back to offline renderer:', renderErr);
         outputData = await renderOffline(fileState.originalBuffer, settings, updateProgress, {
           shouldCancel: () => processingCancelled
         });
@@ -1213,7 +1272,8 @@ async function processAudio() {
   }
 
   isProcessing = false;
-  processBtn.disabled = false;
+  processBtn.disabled = !fileState.originalBuffer;
+  updateRunButtonState();
 }
 
 // ============================================================================
@@ -1236,7 +1296,7 @@ async function processAudio() {
     if (el === deharsh) {
       updateDeharshControlState();
     }
-    scheduleRenderToCache();
+    markSettingsChanged();
     updateChecklist();
   });
 });
@@ -1250,7 +1310,7 @@ if (deharshIntensitySlider) {
 
   deharshIntensitySlider.addEventListener('change', () => {
     if (deharsh.checked) {
-      scheduleRenderToCache();
+      markSettingsChanged();
     }
   });
 }
@@ -1260,7 +1320,7 @@ stereoWidthSlider.addEventListener('input', () => {
 });
 
 stereoWidthSlider.addEventListener('change', () => {
-  scheduleRenderToCache();
+  markSettingsChanged();
 });
 
 targetLufsSlider.addEventListener('input', () => {
@@ -1273,7 +1333,7 @@ targetLufsSlider.addEventListener('input', () => {
   fileState.normalizedTargetLufs = null;
 
   if (normalizeLoudness.checked) {
-    scheduleRenderToCache();
+    markSettingsChanged();
   }
   if (levelMatchBtn?.checked && fileState.originalBuffer) {
     ensureNormalizedBuffer().then((normalized) => {
@@ -1383,12 +1443,12 @@ window.addEventListener('beforeunload', () => {
 // ============================================================================
 
 initFaders({
-  onInputGainChangeEnd: () => scheduleRenderToCache(),
-  onCeilingChangeEnd: () => scheduleRenderToCache(),
-  onEQChangeEnd: () => scheduleRenderToCache()
+  onInputGainChangeEnd: () => markSettingsChanged(),
+  onCeilingChangeEnd: () => markSettingsChanged(),
+  onEQChangeEnd: () => markSettingsChanged()
 });
 
-setupEQPresets(eqPresets, () => scheduleRenderToCache());
+setupEQPresets(eqPresets, () => markSettingsChanged());
 
 setupOutputPresets(outputPresets, () => {
   updateDitherControlState();

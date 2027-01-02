@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2027-01-02
+
+### Added
+- **Dedicated Run button:** Added a **Run** button in the header that processes the full mastering chain in memory without downloading a WAV, unlocking the seamless **A (Original) / B (Mastered)** switcher so you can audition and compare before exporting.
+
+### Changed
+- **Renamed Export WAV to Run & Export:** Clicking **Run & Export** reuses the cached master immediately if settings match the last **Run**, or runs the chain and exports the mastered WAV in one step.
+- **Explicit on-demand processing:** Loading a track unlocks Original playback, **Run**, and **Run & Export** immediately; changing settings highlights **Run** instead of silently re-rendering in the background on every toggle.
+- Updated README screenshots (`docs/pie-start.png` and `docs/pie-active.png`) to reflect Conservative V2 defaults, **De-harsh Amount**, **Run** / **Run & Export**, and the seamless **A Original | B Mastered** switcher.
+
 ## [1.4.1] - 2027-01-02
 
 ### Added

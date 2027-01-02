@@ -11,7 +11,8 @@ A standalone web app for mastering AI-generated music (Suno, Udio, etc.) or any 
 ## Features
 
 ### Playback & Analysis
-- **Seamless A/B Switcher (Original / Mastered)** - Once the mastering chain finishes rendering, switch back and forth between **A (Original)** and **B (Mastered)** at the exact same timestamp via sample-accurate dual lockstep playback with a 15 ms click-free crossfade (`A` = Original, `B` = Toggle A/B), plus optional **Level Match** for loudness-matched comparisons
+- **Run vs. Run & Export:** Click **Run** to process the mastering chain in memory without downloading so you can audition and A/B test first, or click **Run & Export** to process (reusing the cached master if settings haven't changed) and download the WAV.
+- **Seamless A/B Switcher (Original / Mastered)** - Once you click **Run** (or **Run & Export**), switch back and forth between **A (Original)** and **B (Mastered)** at the exact same timestamp via sample-accurate dual lockstep playback with a 15 ms click-free crossfade (`A` = Original, `B` = Toggle A/B), plus optional **Level Match** for loudness-matched comparisons
 - **Waveform + Scrub** - Click-to-seek waveform and scrubber for fast navigation
 - **Spectrogram (Live)** - Real-time frequency heatmap (great for spotting harsh bands, resonances, and sub build-up while you tweak)
 - **Full-chain Metering** - Real-time stereo peak metering (FX ON reflects the mastering chain, including the final limiter ceiling)
@@ -50,7 +51,7 @@ See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signa
 ## What Changed in This Fork
 
 ### New Features & Architecture
-- **Seamless A/B Switcher:** Replaced the stop/restart FX bypass toggle with a segmented **A (Original) / B (Mastered)** switcher backed by dual lockstep `AudioBufferSourceNode` playback + 15 ms click-free crossfade and instant cached-peak waveform switching (unlocks as soon as the mastered chain finishes rendering).
+- **Run + Run & Export Workflow & Seamless A/B Switcher:** Added a dedicated **Run** button (processes the full chain without downloading so you can audition and A/B test before exporting), renamed **Export WAV** to **Run & Export** (reuses the cached master when settings match), and replaced the stop/restart FX toggle with a segmented **A (Original) / B (Mastered)** switcher backed by dual lockstep `AudioBufferSourceNode` playback + 15 ms click-free crossfade and instant cached-peak waveform switching.
 - **Conservative V2 Mastering Defaults:** Switched to a transparent default chain tailored for already-loud AI-generated audio (Suno, modern metalcore) — **Flat** EQ, `120 Hz` zero-phase Mono Bass, gentle **De-harsh** (`35%` adjustable intensity), **Clean Low End**, `-14 LUFS` normalization, `-1 dBTP` true-peak limiting, and `Studio` (`48 kHz / 24-bit`) output, with optional enhancements (`Add Air`, `Tape Warmth`, `Add Punch`, `Cut Mud`, `Glue Compression`, `AI Fix` EQ) kept available when needed.
 - **Standalone Web App:** Removed Electron desktop dependencies and build targets so the app runs purely as a lightweight static web app.
 - **Batch Folder Mastering:** Added local folder batch processing ([web/ui/batch.js](web/ui/batch.js)) to master multiple audio files in one pass, sharing the single canonical default-settings reset (`Flat` EQ + `Studio` `48 kHz / 24-bit`) with single-track mastering and exporting to a chosen output folder or browser downloads.
@@ -69,10 +70,10 @@ See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signa
 ## Usage
 
 1. Drag & drop an audio file (MP3, WAV, FLAC, AAC, M4A)
-2. Preview with the built-in player
-3. Adjust EQ and mastering settings
-4. Use the seamless **A (Original) / B (Mastered)** switcher (`A` / `B` keys) to compare at the exact same timestamp
-5. Click "Export Mastered WAV"
+2. Adjust mastering settings and EQ as needed (Conservative V2 defaults are pre-selected)
+3. Click **Run** to process the mastering chain without downloading
+4. Play and use the seamless **A (Original) / B (Mastered)** switcher (`A` / `B` keys) to compare at the exact same timestamp
+5. Click **Run & Export** to download the mastered WAV (reuses the already-rendered master if settings haven't changed)
 
 ## Building from Source
 

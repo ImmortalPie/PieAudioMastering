@@ -30,14 +30,22 @@
           <span>Tips</span>
         </label>
         <div class="header-export">
-          <button id="processBtn" class="btn-process" disabled>
+          <button id="runBtn" class="btn-run" type="button" disabled
+            title="Run the mastering chain without downloading so you can A/B compare Original vs Mastered">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6 4a1 1 0 0 1 1.5-.86l12 7a1 1 0 0 1 0 1.72l-12 7A1 1 0 0 1 6 18V4z" />
+            </svg>
+            <span>Run</span>
+          </button>
+          <button id="processBtn" class="btn-process" type="button" disabled
+            title="Run the mastering chain (if needed) and export the mastered WAV">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
-            <span>Export WAV</span>
+            <span>Run &amp; Export</span>
           </button>
           <div class="info-wrapper">
             <button class="btn-info" id="infoBtn" aria-label="About PieAudioMastering">
@@ -195,7 +203,7 @@
       <!-- Settings Grid - 4 columns -->
       <div class="panel-grid">
         <div class="settings-card">
-          <h3>Quick Fix <span class="live-badge">Live</span></h3>
+          <h3>Quick Fix</h3>
           <label class="toggle-row"
             data-tip="Stereo-linked soft-knee bus compression to glue the mix together.">
             <span>Glue Compression</span>
@@ -228,7 +236,7 @@
         </div>
 
         <div class="settings-card">
-          <h3>Stereo <span class="live-badge">Live</span></h3>
+          <h3>Stereo</h3>
           <div class="slider-row" data-tip="Stereo width: 0% = mono, 100% = original, 200% = extra wide.">
             <span>Width</span>
             <input type="range" id="stereoWidth" min="0" max="200" step="5" value="100">
@@ -242,7 +250,7 @@
         </div>
 
         <div class="settings-card">
-          <h3>Polish <span class="live-badge">Live</span></h3>
+          <h3>Polish</h3>
           <label class="toggle-row" data-tip="Reduces muddy frequencies around 250Hz for clarity.">
             <span>Cut Mud</span>
             <input type="checkbox" id="cutMud">
@@ -295,7 +303,7 @@
       <!-- Loudness + EQ Row -->
       <div class="eq-row">
         <div class="settings-card loudness-card">
-          <h3>Loudness <span class="live-badge">Live</span></h3>
+          <h3>Loudness</h3>
           <div class="loudness-faders">
             <div id="inputGainFader" class="fader-container"
               data-tip="Adjust input level before processing. Double-click to reset to 0dB."></div>
@@ -325,7 +333,7 @@
 
         <!-- 5-Band EQ -->
         <div class="eq-section">
-          <h3>EQ <span class="live-badge">Live</span></h3>
+          <h3>EQ</h3>
           <div class="eq-bands">
             <div class="eq-band" id="eqLowFader" data-tip="Low shelf at 80Hz"></div>
             <div class="eq-band" id="eqLowMidFader" data-tip="Peak at 250Hz"></div>
