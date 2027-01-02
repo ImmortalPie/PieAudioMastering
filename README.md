@@ -18,46 +18,51 @@ A standalone web app for mastering AI-generated music (Suno, Udio, etc.) or any 
 - **DC Offset Detection** - Detects and removes DC offset on load (badge shown when cleanup was applied)
 
 ### Loudness & Dynamics
-- **Input Gain** - Adjust input level before processing (-12dB to +12dB)
-- **Loudness Normalization** - Automatically adjusts to Spotify's -14 LUFS standard
-- **Soft Clipper (Pre-Limiter)** - Adds punch and headroom when pushing loud masters (common mastering trick)
-- **True Peak Limiting** - Prevents clipping with adjustable ceiling (-3dB to 0dB)
-- **Glue Compression** - Light compression to glue the mix together and add punch
-- **De-harsh** - Hybrid dynamics + dynamic EQ to tame harshness and resonances in AI audio
+- **Input Gain** - Adjust input level before processing (`-12 dB` to `+12 dB`, default `0 dB`)
+- **Loudness Normalization** - ITU-R BS.1770-4 loudness normalization (default ON, `-14 LUFS`)
+- **Soft Clipper (Pre-Limiter Overshoot Guard)** - Conservative overshoot guard that only engages when pre-limiter peaks exceed `ceiling + 1 dB`, avoiding unnecessary distortion on already-limited material
+- **True Peak Limiting** - 4× oversampled lookahead limiter with narrow `0.5 dB` soft knee and adjustable ceiling (`-6 dB` to `0 dB`, default `-1 dBTP`)
+- **Glue Compression** - Optional stereo-linked bus compression (default OFF)
+- **De-harsh** - Conservative dynamic processor targeting persistent `2–12 kHz` harsh resonances and AI artefacts with Parseval-calibrated dBFS bands, hard reduction caps, stereo linking, and adjustable **De-harsh Amount** (`0–100%`, default ON at `35%`)
 
 ### EQ & Tonal
-- **5-Band Parametric EQ** - Fine-tune frequencies (80Hz, 250Hz, 1kHz, 4kHz, 12kHz)
-- **EQ Presets** - Flat, Vocal Boost, Bass Boost, Bright, Warm, AI Fix
-- **Cut Mud** - Reduce muddy frequencies around 250Hz
-- **Add Air** - Sparkle and brightness with 12kHz high shelf boost
+- **5-Band Parametric EQ** - Fine-tune frequencies (`80 Hz`, `250 Hz`, `1 kHz`, `4 kHz`, `12 kHz`)
+- **EQ Presets** - **Flat** (default), Vocal Boost, Bass Boost, Bright, Warm, AI Fix (optional)
+- **Cut Mud** - Optional `250 Hz` mud cut (default OFF)
+- **Add Air** - Optional high-frequency harmonic exciter above `6 kHz` (default OFF)
+- **Tape Warmth** - Optional 3-band analog saturation (default OFF)
+- **Add Punch** - Optional multiband transient shaper (default OFF)
 
 ### Low End
-- **Clean Low End** - Removes sub-bass rumble below 30Hz
+- **Clean Low End** - Removes sub-bass rumble below `30 Hz` and fixes DC offset (default ON)
 
 ### Stereo
-- **Stereo Width** - Adjustable stereo image (0% mono to 200% extra wide) with real-time preview
-- **Mono Bass** - Narrows bass below ~200Hz for better club/speaker mono compatibility
+- **Stereo Width** - Adjustable stereo image (`0%` mono to `200%` extra wide, default `100%`) with real-time preview
+- **Mono Bass** - Centers deep bass below `120 Hz` using a zero-phase 24 dB/oct Linkwitz-Riley crossover while keeping guitars and bass harmonics stereo (default ON)
 
 ### Output
-- **Output Presets** - Quick-switch sample rate/bit depth (48kHz/24-bit recommended)
+- **Output Presets** - Quick-switch sample rate/bit depth (**Studio** `48 kHz / 24-bit` default, **Streaming** `44.1 kHz / 16-bit`)
 - **High-Quality WAV Export** - Lossless output with all processing applied (master preview matches export)
-- **Batch Folder Mastering** - Pick a local folder of audio files, optionally apply default settings (`AI Fix` EQ + `Studio` 48kHz/24-bit), and export all mastered WAVs to a chosen output folder (or browser downloads)
+- **Batch Folder Mastering** - Pick a local folder of audio files, optionally apply the shared Conservative V2 defaults (`Flat` EQ + `Studio` `48 kHz / 24-bit`), and export all mastered WAVs to a chosen output folder (or browser downloads)
 
 See [DSP-SIGNAL-CHAIN.md](DSP-SIGNAL-CHAIN.md) for more details on the DSP signal chain.
 
 ## What Changed in This Fork
 
 ### New Features & Architecture
+- **Conservative V2 Mastering Defaults:** Switched to a transparent default chain tailored for already-loud AI-generated audio (Suno, modern metalcore) — **Flat** EQ, `120 Hz` zero-phase Mono Bass, gentle **De-harsh** (`35%` adjustable intensity), **Clean Low End**, `-14 LUFS` normalization, `-1 dBTP` true-peak limiting, and `Studio` (`48 kHz / 24-bit`) output, with optional enhancements (`Add Air`, `Tape Warmth`, `Add Punch`, `Cut Mud`, `Glue Compression`, `AI Fix` EQ) kept available when needed.
 - **Standalone Web App:** Removed Electron desktop dependencies and build targets so the app runs purely as a lightweight static web app.
-- **Batch Folder Mastering:** Added local folder batch processing ([web/ui/batch.js](web/ui/batch.js)) to master multiple audio files in one pass, with optional `AI Fix` EQ + `Studio` (48kHz/24-bit) defaults and export to a chosen output folder or browser downloads.
-- **Shared DSP Chain & Tests:** Extracted a single canonical DSP signal chain ([web/lib/dsp/chain.js](web/lib/dsp/chain.js)) and added Vitest unit tests ([web/lib/dsp/dsp.test.js](web/lib/dsp/dsp.test.js)).
+- **Batch Folder Mastering:** Added local folder batch processing ([web/ui/batch.js](web/ui/batch.js)) to master multiple audio files in one pass, sharing the single canonical default-settings reset (`Flat` EQ + `Studio` `48 kHz / 24-bit`) with single-track mastering and exporting to a chosen output folder or browser downloads.
+- **Shared DSP Chain & Tests:** Extracted a single canonical DSP signal chain ([web/lib/dsp/chain.js](web/lib/dsp/chain.js)) and added Vitest DSP and defaults regression suites ([web/lib/dsp/dsp.test.js](web/lib/dsp/dsp.test.js), [web/ui/defaults.test.js](web/ui/defaults.test.js)).
 
 ### Fixes
+- **De-harsh Calibration & Resonance Detection:** Fixed FFT band RMS calibration (Parseval-normalized to true dBFS), updated resonance detection to target persistent narrowband spectral peaks (`2–12 kHz`) instead of brief transients, disabled broadband cutting on sub/bass/low-mid/air, added hard reduction caps, and exposed `De-harsh Amount` (`0–100%`, default `35%`).
+- **Zero-Phase 120 Hz Mono Bass & Limiter Transparency:** Replaced the `200 Hz` single-pass side HPF with a `120 Hz` zero-phase 24 dB/oct Linkwitz-Riley highpass, restricted the pre-limiter soft clipper to an overshoot guard (`> ceiling + 1 dB`), and tightened the limiter's soft knee to `0.5 dB` to avoid unnecessary waveshaping below ceiling.
 - **Preview / Export Parity:** Unified the Web Worker and main-thread fallback onto [web/lib/dsp/chain.js](web/lib/dsp/chain.js) so preview, metering, and WAV export stay consistent.
 - **Controls & Slider Parsing:** Fixed `targetLufs` to parse decimals (`parseFloat`) instead of integers, and fixed `stereoWidth` so `0%` (mono) is preserved instead of falling back to `100%` ([web/ui/controls.js](web/ui/controls.js)).
 - **Spectrogram Performance:** Removed the redundant `spectrogramBuffer` allocation and scrolled `ImageData` directly in [web/ui/spectrogram.js](web/ui/spectrogram.js).
 - **PieAudioMastering Rebrand & UI Layout:** Rebranded to **PieAudioMastering** with a custom lavender SVG logo and favicon, replaced emoji icons with SVGs, aligned toggles/selects next to labels, and updated the layout to a 2×2 settings card grid with a 2-column Loudness card and full-width EQ panel.
-- **DSP Cleanup:** Removed the unused `Auto Level` toggle and legacy DSP modules (`dynamic-leveler.js`, `multiband.js`, `saturation.js`, `transient.js`), and aligned default presets (`AI Fix` EQ + `Studio` 48kHz/24-bit).
+- **DSP Cleanup:** Removed the unused `Auto Level` toggle and legacy DSP modules (`dynamic-leveler.js`, `multiband.js`, `saturation.js`, `transient.js`), and centralized all defaults in [web/lib/dsp/constants.js](web/lib/dsp/constants.js).
 - **Static Hosting Build:** Updated [vite.config.js](vite.config.js) to use relative asset paths (`./`) for any static host or subpath and keep the Vite cache in root `node_modules/.vite`.
 
 ## Usage

@@ -3,6 +3,7 @@ import { initDSPWorker, getDSPWorker } from './workers/worker-interface.js';
 
 // DSP modules
 import {
+  MASTERING_DEFAULTS,
   measureLUFS,
   findTruePeak,
   normalizeToLUFS,
@@ -20,6 +21,7 @@ import {
   targetLufsDb,
   getCurrentSettings,
   getExportSettings,
+  applyDefaultSettings,
   initFaders,
   faders,
   setupEQPresets,
@@ -118,6 +120,9 @@ const truePeakLimit = document.getElementById('truePeakLimit');
 const cleanLowEnd = document.getElementById('cleanLowEnd');
 const glueCompression = document.getElementById('glueCompression');
 const deharsh = document.getElementById('deharsh');
+const deharshIntensitySlider = document.getElementById('deharshIntensity');
+const deharshIntensityValue = document.getElementById('deharshIntensityValue');
+const deharshIntensityRow = document.getElementById('deharshIntensityRow');
 const centerBass = document.getElementById('centerBass');
 const cutMud = document.getElementById('cutMud');
 const addAir = document.getElementById('addAir');
@@ -180,9 +185,16 @@ function hideLoadingModal() {
 
 function updateDitherControlState() {
   if (!bitDepth || !ditherNoiseShaping || !ditherNoiseShapingRow) return;
-  const is16Bit = (parseInt(bitDepth.value, 10) || 16) === 16;
+  const is16Bit = (parseInt(bitDepth.value, 10) || MASTERING_DEFAULTS.bitDepth) === 16;
   ditherNoiseShaping.disabled = !is16Bit;
   ditherNoiseShapingRow.classList.toggle('disabled', !is16Bit);
+}
+
+function updateDeharshControlState() {
+  if (!deharsh || !deharshIntensitySlider || !deharshIntensityRow) return;
+  const enabled = deharsh.checked;
+  deharshIntensitySlider.disabled = !enabled;
+  deharshIntensityRow.classList.toggle('disabled', !enabled);
 }
 
 function updateChecklist() {
@@ -197,6 +209,9 @@ function getDspSettingsKey(settings) {
   return JSON.stringify({
     inputGain: Number(settings.inputGain) || 0,
     deharsh: !!settings.deharsh,
+    deharshIntensity: Number.isFinite(Number(settings.deharshIntensity))
+      ? Number(settings.deharshIntensity)
+      : MASTERING_DEFAULTS.deharshIntensity,
     addAir: !!settings.addAir,
     tapeWarmth: !!settings.tapeWarmth,
     addPunch: !!settings.addPunch,
@@ -204,6 +219,9 @@ function getDspSettingsKey(settings) {
     cutMud: !!settings.cutMud,
     glueCompression: !!settings.glueCompression,
     centerBass: !!settings.centerBass,
+    monoBassFreq: Number.isFinite(Number(settings.monoBassFreq))
+      ? Number(settings.monoBassFreq)
+      : MASTERING_DEFAULTS.monoBassFreq,
     stereoWidth: Number.isFinite(Number(settings.stereoWidth)) ? Number(settings.stereoWidth) : 100,
     eqLow: Number(settings.eqLow) || 0,
     eqLowMid: Number(settings.eqLowMid) || 0,
@@ -883,10 +901,10 @@ processBtn.addEventListener('click', async () => {
 });
 
 async function processAudio() {
-  const parsedSampleRate = parseInt(sampleRate.value, 10) || 44100;
-  const parsedBitDepth = parseInt(bitDepth.value, 10) || 16;
+  const parsedSampleRate = parseInt(sampleRate.value, 10) || MASTERING_DEFAULTS.sampleRate;
+  const parsedBitDepth = parseInt(bitDepth.value, 10) || MASTERING_DEFAULTS.bitDepth;
   const rawStereoWidth = parseInt(stereoWidthSlider.value, 10);
-  const parsedStereoWidth = Number.isFinite(rawStereoWidth) ? rawStereoWidth : 100;
+  const parsedStereoWidth = Number.isFinite(rawStereoWidth) ? rawStereoWidth : MASTERING_DEFAULTS.stereoWidth;
 
   if (![44100, 48000].includes(parsedSampleRate)) {
     showToast('Invalid sample rate', 'error');
@@ -1040,10 +1058,27 @@ async function processAudio() {
   addPunch
 ].forEach(el => {
   el.addEventListener('change', () => {
+    if (el === deharsh) {
+      updateDeharshControlState();
+    }
     scheduleRenderToCache();
     updateChecklist();
   });
 });
+
+if (deharshIntensitySlider) {
+  deharshIntensitySlider.addEventListener('input', () => {
+    if (deharshIntensityValue) {
+      deharshIntensityValue.textContent = `${deharshIntensitySlider.value}%`;
+    }
+  });
+
+  deharshIntensitySlider.addEventListener('change', () => {
+    if (deharsh.checked) {
+      scheduleRenderToCache();
+    }
+  });
+}
 
 stereoWidthSlider.addEventListener('input', () => {
   stereoWidthValue.textContent = `${stereoWidthSlider.value}%`;
@@ -1180,8 +1215,10 @@ setupOutputPresets(outputPresets, () => {
   updateOutputPresetButtons(outputPresets);
 });
 updateDitherControlState();
+updateDeharshControlState();
 updateOutputPresetButtons(outputPresets);
 updateChecklist();
+window.__pieApplyDefaultSettings = applyDefaultSettings;
 initBatchMastering();
 
 initDSPWorker().then(() => {

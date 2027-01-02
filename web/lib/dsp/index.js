@@ -8,7 +8,11 @@ export {
   K_WEIGHTING,
   LUFS_CONSTANTS,
   LIMITER_DEFAULTS,
-  AUDIO_DEFAULTS
+  DEHARSH_DEFAULTS,
+  STEREO_CROSSOVER_HZ,
+  AUDIO_DEFAULTS,
+  MASTERING_DEFAULTS,
+  createDefaultMasteringSettings
 } from './constants.js';
 
 // Utilities

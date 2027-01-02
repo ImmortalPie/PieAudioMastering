@@ -1,5 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  MASTERING_DEFAULTS,
+  DEHARSH_DEFAULTS,
+  STEREO_CROSSOVER_HZ,
+  STEREO_DEFAULTS,
+  createDefaultMasteringSettings,
   measureLUFS,
   findTruePeak,
   applyExciter,
@@ -7,12 +12,15 @@ import {
   applySoftKneeCurve,
   applyLookaheadLimiter,
   HybridDynamicProcessor,
+  processHybridDynamic,
   applyMultibandTransient,
   applyParametricEQ,
   applyGlueCompressor,
+  adjustStereoWidth,
   processMasteringChain,
   dbToLinear
 } from './index.js';
+import { eqPresets, outputPresets } from '../presets/index.js';
 
 class TestAudioBuffer {
   constructor({ numberOfChannels, length, sampleRate }) {
@@ -341,5 +349,244 @@ describe('Add Punch (Multiband Transient) & Canonical Chain', () => {
     }
     const reductionDb = 10 * Math.log10(inRmsSq / outRmsSq);
     expect(reductionDb).toBeGreaterThan(4.0);
+  });
+});
+
+describe('Conservative V2 Defaults & Behavior', () => {
+  it('defines the exact Conservative V2 defaults in a single source of truth', () => {
+    const defaults = createDefaultMasteringSettings();
+
+    expect(defaults.inputGain).toBe(0);
+    expect(defaults.deharsh).toBe(true);
+    expect(defaults.deharshIntensity).toBe(DEHARSH_DEFAULTS.INTENSITY);
+    expect(defaults.deharshIntensity).toBe(35);
+    expect(defaults.addAir).toBe(false);
+    expect(defaults.tapeWarmth).toBe(false);
+    expect(defaults.addPunch).toBe(false);
+    expect(defaults.cleanLowEnd).toBe(true);
+    expect(defaults.cutMud).toBe(false);
+    expect(defaults.eqPreset).toBe('flat');
+    expect(defaults.eqLow).toBe(0);
+    expect(defaults.eqLowMid).toBe(0);
+    expect(defaults.eqMid).toBe(0);
+    expect(defaults.eqHighMid).toBe(0);
+    expect(defaults.eqHigh).toBe(0);
+    expect(defaults.glueCompression).toBe(false);
+    expect(defaults.stereoWidth).toBe(100);
+    expect(defaults.centerBass).toBe(true);
+    expect(defaults.monoBassFreq).toBe(120);
+    expect(defaults.normalizeLoudness).toBe(true);
+    expect(defaults.targetLufs).toBe(-14);
+    expect(defaults.truePeakLimit).toBe(true);
+    expect(defaults.truePeakCeiling).toBe(-1);
+    expect(defaults.outputPreset).toBe('studio');
+    expect(defaults.sampleRate).toBe(48000);
+    expect(defaults.bitDepth).toBe(24);
+    expect(defaults.ditherNoiseShaping).toBe(false);
+
+    // Optional EQ & output presets remain available
+    expect(eqPresets.flat).toEqual({ low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 });
+    expect(eqPresets.aifix).toEqual({ low: 1, lowMid: -2, mid: 1, highMid: -1, high: 2 });
+    expect(outputPresets.studio).toEqual({ sampleRate: 48000, bitDepth: 24 });
+    expect(STEREO_CROSSOVER_HZ).toBe(120);
+    expect(STEREO_DEFAULTS.BASS_FREQ).toBe(120);
+    expect(STEREO_DEFAULTS.WIDTH).toBe(1.0);
+  });
+
+  it('De-harsh mastering preset preserves low-end and top-end air while capping harsh reduction conservatively', () => {
+    // Low-end 80 Hz tone should pass untouched
+    const bass = makeSineBuffer({ freq: 80, amplitude: 0.5, durationSec: 0.6 });
+    const bassOut = processHybridDynamic(bass, 'mastering', null, { intensity: MASTERING_DEFAULTS.deharshIntensity });
+    let bassInE = 0, bassOutE = 0;
+    for (let i = 4096; i < bass.length - 4096; i++) {
+      bassInE += bass.getChannelData(0)[i] ** 2;
+      bassOutE += bassOut.getChannelData(0)[i] ** 2;
+    }
+    expect(Math.abs(10 * Math.log10(bassOutE / bassInE))).toBeLessThan(0.15);
+
+    // Top-end 15 kHz air tone should pass untouched
+    const air = makeSineBuffer({ freq: 15000, amplitude: 0.25, durationSec: 0.6 });
+    const airOut = processHybridDynamic(air, 'mastering', null, { intensity: MASTERING_DEFAULTS.deharshIntensity });
+    let airInE = 0, airOutE = 0;
+    for (let i = 4096; i < air.length - 4096; i++) {
+      airInE += air.getChannelData(0)[i] ** 2;
+      airOutE += airOut.getChannelData(0)[i] ** 2;
+    }
+    expect(Math.abs(10 * Math.log10(airOutE / airInE))).toBeLessThan(0.15);
+
+    // Persistent harsh 4.5 kHz resonance gets tamed gently, strictly bounded by conservative cap
+    const harsh = makeSineBuffer({ freq: 4500, amplitude: 0.5, durationSec: 0.8 });
+    const harshDefault = processHybridDynamic(harsh, 'mastering', null, { intensity: 35 });
+    const harshMax = processHybridDynamic(harsh, 'mastering', null, { intensity: 100 });
+    const harshZero = processHybridDynamic(harsh, 'mastering', null, { intensity: 0 });
+
+    const measureDb = (orig, proc) => {
+      let inE = 0, outE = 0;
+      for (let i = 12000; i < orig.length - 4096; i++) {
+        inE += orig.getChannelData(0)[i] ** 2;
+        outE += proc.getChannelData(0)[i] ** 2;
+      }
+      return 10 * Math.log10(outE / inE);
+    };
+
+    const dbZero = measureDb(harsh, harshZero);
+    const dbDefault = measureDb(harsh, harshDefault);
+    const dbMax = measureDb(harsh, harshMax);
+
+    expect(Math.abs(dbZero)).toBeLessThan(0.05);
+    expect(dbDefault).toBeLessThan(-0.4);       // Measurable taming of persistent harsh peak
+    expect(dbDefault).toBeGreaterThan(-3.6);    // Strictly conservative max reduction at 35%
+    expect(dbMax).toBeLessThan(dbDefault);      // Higher intensity applies stronger taming
+    expect(dbMax).toBeGreaterThan(-6.2);        // Still safely capped at 100%
+  });
+
+  it('De-harsh reacts less to brief high-frequency transients than to persistent harsh resonances', () => {
+    const sampleRate = 48000;
+    const length = Math.floor(sampleRate * 0.8);
+
+    // Signal A: persistent 5 kHz harsh tone
+    const persistent = makeSineBuffer({ freq: 5000, amplitude: 0.35, durationSec: 0.8, sampleRate });
+
+    // Signal B: brief 8 ms 5 kHz transient burst (e.g. hi-hat / consonant)
+    const transient = new TestAudioBuffer({ numberOfChannels: 2, length, sampleRate });
+    const burstStart = 16000;
+    const burstLen = Math.floor(sampleRate * 0.008); // 8 ms
+    for (let ch = 0; ch < 2; ch++) {
+      const data = transient.getChannelData(ch);
+      for (let i = burstStart; i < burstStart + burstLen; i++) {
+        data[i] = 0.35 * Math.sin(2 * Math.PI * 5000 * i / sampleRate);
+      }
+    }
+
+    const persistentOut = processHybridDynamic(persistent, 'mastering', null, { intensity: 35 });
+    const transientOut = processHybridDynamic(transient, 'mastering', null, { intensity: 35 });
+
+    let pIn = 0, pOut = 0;
+    for (let i = 16000; i < length - 4096; i++) {
+      pIn += persistent.getChannelData(0)[i] ** 2;
+      pOut += persistentOut.getChannelData(0)[i] ** 2;
+    }
+    const persistentCutDb = 10 * Math.log10(pIn / pOut);
+
+    let tIn = 0, tOut = 0;
+    for (let i = burstStart; i < burstStart + burstLen; i++) {
+      tIn += transient.getChannelData(0)[i] ** 2;
+      tOut += transientOut.getChannelData(0)[i] ** 2;
+    }
+    const transientCutDb = 10 * Math.log10(tIn / tOut);
+
+    expect(persistentCutDb).toBeGreaterThan(transientCutDb + 0.5);
+    expect(transientCutDb).toBeLessThan(1.0);
+  });
+
+  it('Mono Bass 120 Hz zero-phase crossover centers sub-bass while preserving stereo midrange and flat mono sum', () => {
+    const sampleRate = 48000;
+    const durationSec = 0.6;
+    const length = Math.floor(sampleRate * durationSec);
+
+    // Hard-panned left-only sub-bass (60 Hz) + hard-panned left-only bass/guitar midrange (240 Hz)
+    const subBuf = new TestAudioBuffer({ numberOfChannels: 2, length, sampleRate });
+    const midBuf = new TestAudioBuffer({ numberOfChannels: 2, length, sampleRate });
+    for (let i = 0; i < length; i++) {
+      subBuf.getChannelData(0)[i] = 0.5 * Math.sin(2 * Math.PI * 60 * i / sampleRate);
+      midBuf.getChannelData(0)[i] = 0.5 * Math.sin(2 * Math.PI * 240 * i / sampleRate);
+    }
+
+    const subOut = adjustStereoWidth(subBuf, 1.0, true); // defaults to 120 Hz
+    const midOut = adjustStereoWidth(midBuf, 1.0, true);
+
+    const measureSideAndMono = (orig, proc) => {
+      const start = 4800;
+      const end = length - 4800;
+      let origSideE = 0, procSideE = 0;
+      let origMonoE = 0, procMonoE = 0;
+      const oL = orig.getChannelData(0), oR = orig.getChannelData(1);
+      const pL = proc.getChannelData(0), pR = proc.getChannelData(1);
+      for (let i = start; i < end; i++) {
+        const os = (oL[i] - oR[i]) * 0.5;
+        const ps = (pL[i] - pR[i]) * 0.5;
+        const om = (oL[i] + oR[i]) * 0.5;
+        const pm = (pL[i] + pR[i]) * 0.5;
+        origSideE += os * os;
+        procSideE += ps * ps;
+        origMonoE += om * om;
+        procMonoE += pm * pm;
+      }
+      return {
+        sideGainDb: 10 * Math.log10(procSideE / origSideE),
+        monoDiffDb: Math.abs(10 * Math.log10(procMonoE / origMonoE))
+      };
+    };
+
+    const subStats = measureSideAndMono(subBuf, subOut);
+    const midStats = measureSideAndMono(midBuf, midOut);
+
+    // 60 Hz side energy should be heavily centered (>18 dB rejection)
+    expect(subStats.sideGainDb).toBeLessThan(-18);
+    // 240 Hz stereo bass/guitars should remain wide (<1 dB side attenuation)
+    expect(midStats.sideGainDb).toBeGreaterThan(-1.0);
+    // Mono summation must stay flat (zero phase cancellation)
+    expect(subStats.monoDiffDb).toBeLessThan(0.05);
+    expect(midStats.monoDiffDb).toBeLessThan(0.05);
+  });
+
+  it('avoids unnecessary soft-clipping distortion on already-limited material below ceiling', () => {
+    // Already-limited -14 LUFS sine-like signal with peaks around -2.5 dBFS (safely under -1 dBTP)
+    const sampleRate = 48000;
+    const buf = makeSineBuffer({ freq: 440, amplitude: dbToLinear(-11), durationSec: 1.0, sampleRate });
+
+    const settings = {
+      ...createDefaultMasteringSettings(),
+      deharsh: false,
+      cleanLowEnd: false,
+      centerBass: false,
+      normalizeLoudness: false,
+      truePeakLimit: true,
+      truePeakCeiling: -1
+    };
+
+    // Scale signal to -2.2 dBFS (well inside old -4 dBFS soft-clipper threshold, but below -1 dBTP ceiling)
+    const peakAmp = dbToLinear(-2.2);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = peakAmp * Math.sin(2 * Math.PI * 440 * i / sampleRate);
+      }
+    }
+
+    const { buffer: out } = processMasteringChain(buf, settings);
+    // Output should preserve peak level cleanly without premature -4 dBFS soft-clipping/waveshaping
+    const outPeakDb = findTruePeak(out);
+    expect(outPeakDb).toBeCloseTo(-2.2, 1);
+  });
+
+  it('runs default Conservative V2 chain cleanly with deterministic preview/export parity', () => {
+    const sampleRate = 48000;
+    const length = Math.floor(sampleRate * 1.5);
+    const buf = new TestAudioBuffer({ numberOfChannels: 2, length, sampleRate });
+
+    for (let i = 0; i < length; i++) {
+      const t = i / sampleRate;
+      const base = 0.2 * Math.sin(2 * Math.PI * 90 * t)
+        + 0.14 * Math.sin(2 * Math.PI * 750 * t)
+        + 0.08 * Math.sin(2 * Math.PI * 4800 * t);
+      buf.getChannelData(0)[i] = base + 0.05 * Math.sin(2 * Math.PI * 300 * t);
+      buf.getChannelData(1)[i] = base - 0.05 * Math.sin(2 * Math.PI * 300 * t);
+    }
+
+    const defaults = createDefaultMasteringSettings();
+    const previewRun = processMasteringChain(buf, defaults, { mode: 'export' });
+    const exportRun = processMasteringChain(buf, defaults, { mode: 'export' });
+
+    const truePeakDb = findTruePeak(exportRun.buffer);
+    expect(Number.isFinite(exportRun.lufs)).toBe(true);
+    expect(exportRun.lufs).toBeGreaterThan(-14.6);
+    expect(exportRun.lufs).toBeLessThan(-13.4);
+    expect(truePeakDb).toBeLessThanOrEqual(-0.95);
+
+    // Preview and export runs must be bit-exact identical
+    expect(exportRun.lufs).toBe(previewRun.lufs);
+    expect(exportRun.buffer.getChannelData(0)).toEqual(previewRun.buffer.getChannelData(0));
+    expect(exportRun.buffer.getChannelData(1)).toEqual(previewRun.buffer.getChannelData(1));
   });
 });

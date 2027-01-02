@@ -4,7 +4,11 @@
  * so preview, metering, and export stay bit-exact in parity.
  */
 
-import { LIMITER_DEFAULTS } from './constants.js';
+import {
+  DEHARSH_DEFAULTS,
+  LIMITER_DEFAULTS,
+  STEREO_CROSSOVER_HZ
+} from './constants.js';
 import {
   applyBiquadFilter,
   calcLowShelfCoeffs,
@@ -12,6 +16,7 @@ import {
   calcPeakingCoeffs
 } from './utils.js';
 import { measureLUFS } from './lufs.js';
+import { findTruePeak } from './true-peak.js';
 import { normalizeToLUFS } from './normalizer.js';
 import { processHybridDynamic } from './dynamic-processor.js';
 import { applyExciter } from './exciter.js';
@@ -209,9 +214,9 @@ export function applyGlueCompressor(buffer, options = {}) {
  * 5. Final Filters (HPF 30Hz if Clean Low End + LPF 18kHz)
  * 6. 5-Band Parametric EQ + Cut Mud
  * 7. Glue Compressor
- * 8. Stereo Processing (Width + Mono Bass below 200Hz)
+ * 8. Stereo Processing (Width + Mono Bass below 120Hz)
  * 9. LUFS Normalization (gain-only)
- * 10. Mastering Soft Clipper
+ * 10. Mastering Soft Clipper (overshoot guard only when peaks exceed ceiling + 1dB)
  * 11. Lookahead True Peak Limiter
  *
  * @param {AudioBuffer} inputBuffer
@@ -255,7 +260,11 @@ export function processMasteringChain(inputBuffer, settings = {}, options = {}) 
   // 1. De-harsh (Hybrid Dynamic Processor)
   if (settings.deharsh) {
     report(0.15, 'Applying hybrid dynamic processor...');
-    buffer = processHybridDynamic(buffer, 'mastering');
+    const rawIntensity = Number(settings.deharshIntensity);
+    const intensity = Number.isFinite(rawIntensity) ? rawIntensity : DEHARSH_DEFAULTS.INTENSITY;
+    if (intensity > 0) {
+      buffer = processHybridDynamic(buffer, 'mastering', null, { intensity });
+    }
   }
 
   // 2. Add Air (Exciter)
@@ -305,16 +314,20 @@ export function processMasteringChain(inputBuffer, settings = {}, options = {}) 
     });
   }
 
-  // 8. Stereo Processing (M/S Width + Mono Bass below 200Hz)
+  // 8. Stereo Processing (M/S Width + Mono Bass below 120Hz)
   if (buffer.numberOfChannels === 2) {
     const stereoWidthValue = Number(settings.stereoWidth);
     const width = Number.isFinite(stereoWidthValue) ? stereoWidthValue / 100 : 1.0;
     const clampedWidth = Math.max(0, Math.min(2, width));
     const bassMono = !!settings.centerBass;
+    const rawMonoFreq = Number(settings.monoBassFreq);
+    const monoBassFreq = Number.isFinite(rawMonoFreq) && rawMonoFreq > 0
+      ? rawMonoFreq
+      : STEREO_CROSSOVER_HZ;
 
     if (bassMono || Math.abs(clampedWidth - 1.0) > 1e-6) {
       report(0.74, 'Applying stereo processing...');
-      buffer = adjustStereoWidth(buffer, clampedWidth, bassMono, 200);
+      buffer = adjustStereoWidth(buffer, clampedWidth, bassMono, monoBassFreq);
     }
   }
 
@@ -324,16 +337,22 @@ export function processMasteringChain(inputBuffer, settings = {}, options = {}) 
     buffer = normalizeToLUFS(buffer, Number(settings.targetLufs), 0, { skipLimiter: true });
   }
 
-  // 10. Mastering Soft Clipper
+  // 10. Mastering Soft Clipper (conservative overshoot guard only)
+  // Only engages when peaks exceed ceiling + 1 dB so already-limited material
+  // and well-behaved mixes avoid unnecessary clipping/saturation before the limiter.
   if (settings.truePeakLimit) {
-    report(0.86, 'Applying soft clipper...');
     const ceiling = Number.isFinite(Number(settings.truePeakCeiling))
       ? Number(settings.truePeakCeiling)
       : LIMITER_DEFAULTS.CEILING_DB;
-    buffer = applyMasteringSoftClip(buffer, {
-      ceiling,
-      drive: 1.5
-    });
+    const preLimitPeakDb = findTruePeak(buffer);
+
+    if (preLimitPeakDb > ceiling + 1.0) {
+      report(0.86, 'Applying soft clipper...');
+      buffer = applyMasteringSoftClip(buffer, {
+        ceiling: ceiling + 1.0,
+        kneeDb: 1.5
+      });
+    }
   }
 
   // 11. Lookahead True Peak Limiter
@@ -349,7 +368,7 @@ export function processMasteringChain(inputBuffer, settings = {}, options = {}) 
       LIMITER_DEFAULTS.LOOKAHEAD_MS,
       LIMITER_DEFAULTS.RELEASE_MS,
       LIMITER_DEFAULTS.KNEE_DB,
-      true
+      LIMITER_DEFAULTS.PRESERVE_TRANSIENTS
     );
   }
 

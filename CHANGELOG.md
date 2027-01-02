@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-02
+
+### Changed
+- **Conservative V2 default mastering settings:** Switched initial defaults to `Flat` EQ (`AI Fix` kept as an optional preset), `De-harsh` ON at subtle `35%` intensity, `Clean Low End` ON, `Mono Bass` ON at `120 Hz`, `Stereo Width` `100%`, `-14 LUFS` normalization, `-1 dBTP` true-peak limiting, and `Studio` (`48 kHz / 24-bit`) output. Optional enhancers (`Add Air`, `Tape Warmth`, `Add Punch`, `Cut Mud`, `Glue Compression`) now default to OFF.
+- **De-harsh processor improvements:** Calibrated STFT band RMS to true dBFS (Parseval normalization), replaced temporal spike detection with spectral-prominence + temporal-persistence resonance detection (`2–12 kHz`), left sub/bass/low-mid/air bands untouched in mastering mode, added slower transient-friendly attacks and hard reduction caps, and exposed an adjustable **De-harsh Amount** (`0–100%`) slider.
+- **Mono Bass crossover:** Lowered default crossover from `200 Hz` to `120 Hz` and upgraded Side filtering to a zero-phase 24 dB/oct Linkwitz-Riley highpass to avoid Mid/Side phase shifts.
+- **Soft clipper & limiter interaction:** Restricted the pre-limiter soft clipper to an overshoot guard (`> ceiling + 1 dB`) and narrowed the limiter's soft knee to `0.5 dB` to prevent unnecessary waveshaping on already-limited material below ceiling.
+- **Unified defaults across single-track, preview, export, and batch mastering:** Centralized all defaults in `MASTERING_DEFAULTS` and routed batch/reset actions through a single `applyDefaultSettings()` helper.
+
+### Added
+- User-adjustable **De-harsh Amount** slider (`0–100%`, default `35%`) in Quick Fix.
+- Regression tests covering Conservative V2 defaults, De-harsh behavior/caps, `120 Hz` zero-phase Mono Bass, limiter transparency, preview/export parity, and UI/batch default consistency.
+
 ## [1.3.4] - 2026-01-21
 
 ### Fixed
@@ -16,4 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Master preview (FX ON) uses a cached full-chain render for export parity; meters reflect the final limiter when enabled.
 - GitHub Pages deployment builds and publishes `dist/` (bundled deps) instead of serving the raw `web/` folder.
 - Repo structure cleanup: removed unused legacy `src/` and duplicate root assets in favor of `web/` as the single source of truth.
+
+---
+
+*Note: Built with AI assistance.*
 

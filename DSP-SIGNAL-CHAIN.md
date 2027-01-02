@@ -21,29 +21,29 @@ The app maintains up to three buffers:
 
 ## Canonical Full-Chain Order (`web/lib/dsp/chain.js`)
 
-1. **Input Gain** (pre-FX, `-12 dB` to `+12 dB`)
-2. **De-harsh** (`dynamic-processor.js`) — optional, default ON
-3. **Add Air / Exciter** (`exciter.js`) — optional, default ON
-4. **Tape Warmth / Multiband Saturation** (`multiband-saturation.js`) — optional, default ON
-5. **Add Punch / Multiband Transient Shaper** (`multiband-transient.js`) — optional, default ON
+1. **Input Gain** (pre-FX, `-12 dB` to `+12 dB`, default `0 dB`)
+2. **De-harsh** (`dynamic-processor.js`) — optional, default ON (conservative `35%` intensity, adjustable `0–100%`)
+3. **Add Air / Exciter** (`exciter.js`) — optional, default OFF
+4. **Tape Warmth / Multiband Saturation** (`multiband-saturation.js`) — optional, default OFF
+5. **Add Punch / Multiband Transient Shaper** (`multiband-transient.js`) — optional, default OFF
 6. **Final Cleanup Filters** (`final-filters.js`)
-   - 30 Hz biquad HPF (12 dB/oct, when **Clean Low End** is ON)
+   - 30 Hz biquad HPF (12 dB/oct, when **Clean Low End** is ON — default ON)
    - 18 kHz 1-pole LPF (6 dB/oct, always)
 7. **5-Band Parametric EQ + Cut Mud** (`chain.js` + RBJ biquads in `utils.js`)
    - 80 Hz Low Shelf, 250 Hz Peak (Q=1), 1 kHz Peak (Q=1), 4 kHz Peak (Q=1), 12 kHz High Shelf
-   - Default EQ preset: **AI Fix** (`+1 / -2 / +1 / -1 / +2 dB`)
-   - **Cut Mud**: 250 Hz Peak, `-3 dB`, Q=1.5 (optional)
-8. **Glue Compressor** (`chain.js`) — optional, stereo-linked peak detector, `-18 dB` threshold, `3:1` ratio, `10 dB` soft knee, `20 ms` attack, `250 ms` release
+   - Default EQ preset: **Flat** (`0 / 0 / 0 / 0 / 0 dB`; **AI Fix** remains available as an optional preset)
+   - **Cut Mud**: 250 Hz Peak, `-3 dB`, Q=1.5 (optional, default OFF)
+8. **Glue Compressor** (`chain.js`) — optional, default OFF, stereo-linked peak detector, `-18 dB` threshold, `3:1` ratio, `10 dB` soft knee, `20 ms` attack, `250 ms` release
 9. **Stereo Processing** (`stereo.js`)
-   - M/S Stereo Width (`0%` mono to `200%` wide)
-   - **Mono Bass**: high-passes the Side channel below `200 Hz` (default ON)
+   - M/S Stereo Width (`0%` mono to `200%` wide, default `100%`)
+   - **Mono Bass**: zero-phase 24 dB/oct Linkwitz-Riley high-pass on the Side channel below `120 Hz` (default ON)
 10. **LUFS Normalization** (`lufs.js`, `normalizer.js`) — exact ITU-R BS.1770-4 stereo-summed integrated loudness, gain-only stage (default ON, `-14 LUFS`)
-11. **Mastering Soft Clipper** (`soft-clipper.js`) — when **True Peak Limit** is ON; bit-exact passthrough below `ceiling - 3 dB`, $C^1$-smooth `tanh` peak shaving with zero-phase 2× oversampling around hot peaks
-12. **Lookahead True Peak Limiter** (`limiter.js`, `true-peak.js`) — when **True Peak Limit** is ON; time-aligned 4× Catmull-Rom true-peak detection, 3 ms lookahead, transient-aware release, and $C^1$ soft-knee + 4× inter-sample peak guard (default `-1 dBTP`)
+11. **Mastering Soft Clipper** (`soft-clipper.js`) — when **True Peak Limit** is ON; conservative overshoot guard that only engages when pre-limiter peaks exceed `ceiling + 1 dB`, leaving well-behaved and already-limited material untouched
+12. **Lookahead True Peak Limiter** (`limiter.js`, `true-peak.js`) — when **True Peak Limit** is ON; time-aligned 4× Catmull-Rom true-peak detection, 3 ms lookahead, transient-aware release, and narrow `0.5 dB` $C^1$ soft-knee + 4× inter-sample peak guard (default `-1 dBTP`)
 
 ## Key DSP Details
 
-- **De-harsh (`dynamic-processor.js`)**: 7-band STFT processor (`fftSize: 2048`, `hopSize: 512`) with frame-rate envelope followers (`sampleRate / hopSize`), stereo-linked bin detection, resonance dynamic EQ, AI artifact weighting (5–12 kHz), and exact per-sample `Hann²` overlap-add normalization.
+- **De-harsh (`dynamic-processor.js`)**: 7-band STFT processor (`fftSize: 2048`, `hopSize: 512`) with Parseval-calibrated dBFS band RMS, frame-rate envelope followers (`sampleRate / hopSize`), stereo-linked bin detection, spectral-prominence + temporal-persistence resonance dynamic EQ (`2–12 kHz`), gentle AI artifact weighting (`5–12 kHz`), hard per-band and total reduction caps, and exact per-sample `Hann²` overlap-add normalization. Leaves sub, bass, low-mid, and 12–20 kHz air untouched in mastering mode.
 - **Add Air (`exciter.js`)**: 12 dB/oct Butterworth HPF at `6 kHz`, DC-compensated asymmetric `tanh` harmonic generation (`drive: 1.0`, `bias: 0.15`, `mix: 0.14`), zero-phase 2× oversampling (`[0.25, 0.5, 0.25]`).
 - **Tape Warmth (`multiband-saturation.js`)**: 3-band LR4 crossover (`200 Hz` / `4 kHz`) with level-gated bypass envelope (`-24 dB` threshold) so quiet sections stay noise-free.
 - **Add Punch (`multiband-transient.js`)**: 3-band LR4 crossover (`200 Hz` / `4 kHz`) with stereo-linked fast/slow envelope detection and fast-attack / smooth-release gain shaping.

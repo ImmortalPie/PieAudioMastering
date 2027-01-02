@@ -199,11 +199,17 @@
             <span class="toggle"></span>
           </label>
           <label class="toggle-row"
-            data-tip="Multiband dynamic processor: de-esses, tames resonances, smooths AI artifacts in the 3-12kHz range.">
+            data-tip="Conservative dynamic processor: gently tames persistent harsh resonances and AI sizzle in the 2-12kHz range without dulling cymbals or transients.">
             <span>De-harsh</span>
             <input type="checkbox" id="deharsh" checked>
             <span class="toggle"></span>
           </label>
+          <div class="slider-row" id="deharshIntensityRow"
+            data-tip="De-harsh strength: 0% = off, 35% = subtle default, 100% = stronger taming of persistent harshness.">
+            <span>De-harsh Amount</span>
+            <input type="range" id="deharshIntensity" min="0" max="100" step="5" value="35">
+            <span class="slider-value" id="deharshIntensityValue">35%</span>
+          </div>
           <label class="toggle-row" data-tip="Removes sub-bass rumble below 30Hz and fixes DC offset.">
             <span>Clean Low End</span>
             <input type="checkbox" id="cleanLowEnd" checked>
@@ -212,7 +218,7 @@
           <label class="toggle-row"
             data-tip="Multiband transient shaper: adds punch to kicks (low), snap to snares (mid), and subtle top-end definition.">
             <span>Add Punch</span>
-            <input type="checkbox" id="addPunch" checked>
+            <input type="checkbox" id="addPunch">
             <span class="toggle"></span>
           </label>
         </div>
@@ -224,7 +230,7 @@
             <input type="range" id="stereoWidth" min="0" max="200" step="5" value="100">
             <span class="slider-value" id="stereoWidthValue">100%</span>
           </div>
-          <label class="toggle-row" data-tip="Narrows bass below ~200Hz for better club/speaker mono compatibility.">
+          <label class="toggle-row" data-tip="Centers deep sub-bass below 120Hz using a zero-phase crossover while keeping guitars and bass harmonics stereo.">
             <span>Mono Bass</span>
             <input type="checkbox" id="centerBass" checked>
             <span class="toggle"></span>
@@ -240,12 +246,12 @@
           </label>
           <label class="toggle-row" data-tip="High-frequency harmonic exciter above 6kHz for clean sparkle and air.">
             <span>Add Air</span>
-            <input type="checkbox" id="addAir" checked>
+            <input type="checkbox" id="addAir">
             <span class="toggle"></span>
           </label>
           <label class="toggle-row" data-tip="Adds subtle tape-style saturation for analog warmth.">
             <span>Tape Warmth</span>
-            <input type="checkbox" id="tapeWarmth" checked>
+            <input type="checkbox" id="tapeWarmth">
             <span class="toggle"></span>
           </label>
         </div>
@@ -290,7 +296,7 @@
             <div id="inputGainFader" class="fader-container"
               data-tip="Adjust input level before processing. Double-click to reset to 0dB."></div>
             <div id="ceilingFader" class="fader-container"
-              data-tip="Maximum peak level. -1dB is standard for streaming."></div>
+              data-tip="Maximum peak level. -1dB is standard for streaming. Double-click to reset to -1dB."></div>
           </div>
           <div class="loudness-toggles">
             <label class="toggle-row"
@@ -324,12 +330,12 @@
             <div class="eq-band" id="eqHighFader" data-tip="High shelf at 12kHz"></div>
           </div>
           <div class="eq-presets">
-            <button class="preset-btn" data-preset="flat">Flat</button>
+            <button class="preset-btn active" data-preset="flat">Flat</button>
             <button class="preset-btn" data-preset="vocal">Vocal Boost</button>
             <button class="preset-btn" data-preset="bass">Bass Boost</button>
             <button class="preset-btn" data-preset="bright">Bright</button>
             <button class="preset-btn" data-preset="warm">Warm</button>
-            <button class="preset-btn active" data-preset="aifix">AI Fix</button>
+            <button class="preset-btn" data-preset="aifix">AI Fix</button>
           </div>
         </div>
       </div>

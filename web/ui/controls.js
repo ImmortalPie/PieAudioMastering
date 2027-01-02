@@ -4,24 +4,26 @@
  */
 
 import { Fader } from '../components/Fader.js';
+import { MASTERING_DEFAULTS } from '../lib/dsp/index.js';
+import { eqPresets, outputPresets } from '../lib/presets/index.js';
 
 // ============================================================================
 // State
 // ============================================================================
 
-// EQ values (managed by faders) — defaults to AI Fix preset
+// EQ values (managed by faders) — defaults to Flat preset
 export const eqValues = {
-  low: 1,
-  lowMid: -2,
-  mid: 1,
-  highMid: -1,
-  high: 2
+  low: MASTERING_DEFAULTS.eqLow,
+  lowMid: MASTERING_DEFAULTS.eqLowMid,
+  mid: MASTERING_DEFAULTS.eqMid,
+  highMid: MASTERING_DEFAULTS.eqHighMid,
+  high: MASTERING_DEFAULTS.eqHigh
 };
 
 // Input gain and ceiling values (managed by faders)
-export let inputGainValue = 0;  // dB
-export let ceilingValueDb = -1; // dB
-export let targetLufsDb = -14;   // Target LUFS for normalization
+export let inputGainValue = MASTERING_DEFAULTS.inputGain;       // dB
+export let ceilingValueDb = MASTERING_DEFAULTS.truePeakCeiling; // dB
+export let targetLufsDb = MASTERING_DEFAULTS.targetLufs;        // Target LUFS for normalization
 
 // Fader instances
 const faders = {
@@ -38,21 +40,24 @@ const faders = {
 // DOM Elements
 // ============================================================================
 
-const normalizeLoudness = document.getElementById('normalizeLoudness');
-const truePeakLimit = document.getElementById('truePeakLimit');
-const cleanLowEnd = document.getElementById('cleanLowEnd');
-const glueCompression = document.getElementById('glueCompression');
-const deharsh = document.getElementById('deharsh');
-const stereoWidthSlider = document.getElementById('stereoWidth');
-const centerBass = document.getElementById('centerBass');
-const cutMud = document.getElementById('cutMud');
-const addAir = document.getElementById('addAir');
-const tapeWarmth = document.getElementById('tapeWarmth');
-const addPunch = document.getElementById('addPunch');
-const sampleRate = document.getElementById('sampleRate');
-const bitDepth = document.getElementById('bitDepth');
-const ditherNoiseShaping = document.getElementById('ditherNoiseShaping');
-const targetLufsSlider = document.getElementById('targetLufs');
+const getEl = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
+
+const normalizeLoudness = getEl('normalizeLoudness');
+const truePeakLimit = getEl('truePeakLimit');
+const cleanLowEnd = getEl('cleanLowEnd');
+const glueCompression = getEl('glueCompression');
+const deharsh = getEl('deharsh');
+const deharshIntensitySlider = getEl('deharshIntensity');
+const stereoWidthSlider = getEl('stereoWidth');
+const centerBass = getEl('centerBass');
+const cutMud = getEl('cutMud');
+const addAir = getEl('addAir');
+const tapeWarmth = getEl('tapeWarmth');
+const addPunch = getEl('addPunch');
+const sampleRate = getEl('sampleRate');
+const bitDepth = getEl('bitDepth');
+const ditherNoiseShaping = getEl('ditherNoiseShaping');
+const targetLufsSlider = getEl('targetLufs');
 
 // ============================================================================
 // Settings Getters
@@ -63,23 +68,42 @@ const targetLufsSlider = document.getElementById('targetLufs');
  * @returns {Object} Current settings object
  */
 export function getCurrentSettings() {
-  const parsedLufs = parseFloat(targetLufsSlider.value);
-  const parsedWidth = parseInt(stereoWidthSlider.value, 10);
+  const normEl = getEl('normalizeLoudness') || normalizeLoudness;
+  const tpEl = getEl('truePeakLimit') || truePeakLimit;
+  const cleanEl = getEl('cleanLowEnd') || cleanLowEnd;
+  const glueEl = getEl('glueCompression') || glueCompression;
+  const deharshEl = getEl('deharsh') || deharsh;
+  const deharshIntensityEl = getEl('deharshIntensity') || deharshIntensitySlider;
+  const widthEl = getEl('stereoWidth') || stereoWidthSlider;
+  const bassEl = getEl('centerBass') || centerBass;
+  const mudEl = getEl('cutMud') || cutMud;
+  const airEl = getEl('addAir') || addAir;
+  const tapeEl = getEl('tapeWarmth') || tapeWarmth;
+  const punchEl = getEl('addPunch') || addPunch;
+  const lufsEl = getEl('targetLufs') || targetLufsSlider;
+
+  const parsedLufs = lufsEl ? parseFloat(lufsEl.value) : NaN;
+  const parsedWidth = widthEl ? parseInt(widthEl.value, 10) : NaN;
+  const parsedDeharshIntensity = deharshIntensityEl ? parseInt(deharshIntensityEl.value, 10) : NaN;
 
   return {
-    normalizeLoudness: normalizeLoudness.checked,
-    targetLufs: Number.isFinite(parsedLufs) ? parsedLufs : -14,
-    truePeakLimit: truePeakLimit.checked,
+    normalizeLoudness: normEl ? normEl.checked : MASTERING_DEFAULTS.normalizeLoudness,
+    targetLufs: Number.isFinite(parsedLufs) ? parsedLufs : MASTERING_DEFAULTS.targetLufs,
+    truePeakLimit: tpEl ? tpEl.checked : MASTERING_DEFAULTS.truePeakLimit,
     truePeakCeiling: ceilingValueDb,
-    cleanLowEnd: cleanLowEnd.checked,
-    glueCompression: glueCompression.checked,
-    deharsh: deharsh.checked,
-    stereoWidth: Number.isFinite(parsedWidth) ? parsedWidth : 100,
-    centerBass: centerBass.checked,
-    cutMud: cutMud.checked,
-    addAir: addAir.checked,
-    tapeWarmth: tapeWarmth.checked,
-    addPunch: addPunch.checked,
+    cleanLowEnd: cleanEl ? cleanEl.checked : MASTERING_DEFAULTS.cleanLowEnd,
+    glueCompression: glueEl ? glueEl.checked : MASTERING_DEFAULTS.glueCompression,
+    deharsh: deharshEl ? deharshEl.checked : MASTERING_DEFAULTS.deharsh,
+    deharshIntensity: Number.isFinite(parsedDeharshIntensity)
+      ? parsedDeharshIntensity
+      : MASTERING_DEFAULTS.deharshIntensity,
+    stereoWidth: Number.isFinite(parsedWidth) ? parsedWidth : MASTERING_DEFAULTS.stereoWidth,
+    centerBass: bassEl ? bassEl.checked : MASTERING_DEFAULTS.centerBass,
+    monoBassFreq: MASTERING_DEFAULTS.monoBassFreq,
+    cutMud: mudEl ? mudEl.checked : MASTERING_DEFAULTS.cutMud,
+    addAir: airEl ? airEl.checked : MASTERING_DEFAULTS.addAir,
+    tapeWarmth: tapeEl ? tapeEl.checked : MASTERING_DEFAULTS.tapeWarmth,
+    addPunch: punchEl ? punchEl.checked : MASTERING_DEFAULTS.addPunch,
     inputGain: inputGainValue,
     eqLow: eqValues.low,
     eqLowMid: eqValues.lowMid,
@@ -95,14 +119,128 @@ export function getCurrentSettings() {
  */
 export function getExportSettings() {
   const base = getCurrentSettings();
+  const rateEl = getEl('sampleRate') || sampleRate;
+  const depthEl = getEl('bitDepth') || bitDepth;
+  const ditherEl = getEl('ditherNoiseShaping') || ditherNoiseShaping;
+
+  const parsedRate = rateEl ? parseInt(rateEl.value, 10) : NaN;
+  const parsedDepth = depthEl ? parseInt(depthEl.value, 10) : NaN;
+  const resolvedRate = Number.isFinite(parsedRate) ? parsedRate : MASTERING_DEFAULTS.sampleRate;
+  const resolvedDepth = Number.isFinite(parsedDepth) ? parsedDepth : MASTERING_DEFAULTS.bitDepth;
+
   return {
     ...base,
-    sampleRate: parseInt(sampleRate.value) || 44100,
-    bitDepth: parseInt(bitDepth.value) || 16,
-    ditherMode: (parseInt(bitDepth.value) || 16) === 16
-      ? (ditherNoiseShaping?.checked ? 'noise-shaped' : 'tpdf')
+    sampleRate: resolvedRate,
+    bitDepth: resolvedDepth,
+    ditherMode: resolvedDepth === 16
+      ? (ditherEl?.checked ? 'noise-shaped' : 'tpdf')
       : 'none'
   };
+}
+
+/**
+ * Restore all UI controls, faders, EQ preset, and output format to the canonical
+ * Conservative V2 defaults (MASTERING_DEFAULTS).
+ * Shared by batch mastering and any settings reset action.
+ *
+ * @param {Object} [options]
+ * @param {boolean} [options.resetLevelMatch=false] - Also uncheck levelMatchBtn
+ * @param {Function} [options.onSettingsApplied] - Optional callback after reset
+ */
+export function applyDefaultSettings(options = {}) {
+  const { resetLevelMatch = false, onSettingsApplied = null } = options;
+
+  const setCheck = (id, checked) => {
+    const el = getEl(id);
+    if (el && el.checked !== checked) {
+      el.checked = checked;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+
+  const setRange = (id, value, displayId = null, formatValue = null) => {
+    const el = getEl(id);
+    if (el) {
+      const changed = String(el.value) !== String(value);
+      el.value = String(value);
+      if (displayId) {
+        const displayEl = getEl(displayId);
+        if (displayEl) {
+          displayEl.textContent = formatValue ? formatValue(value) : String(value);
+        }
+      }
+      if (changed) {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+  };
+
+  // Faders & numeric state
+  inputGainValue = MASTERING_DEFAULTS.inputGain;
+  if (faders.inputGain) {
+    faders.inputGain.setValue(MASTERING_DEFAULTS.inputGain, true);
+  }
+
+  ceilingValueDb = MASTERING_DEFAULTS.truePeakCeiling;
+  if (faders.ceiling) {
+    faders.ceiling.setValue(MASTERING_DEFAULTS.truePeakCeiling, true);
+  }
+
+  targetLufsDb = MASTERING_DEFAULTS.targetLufs;
+
+  // Processing toggles & sliders
+  setCheck('glueCompression', MASTERING_DEFAULTS.glueCompression);
+  setCheck('deharsh', MASTERING_DEFAULTS.deharsh);
+  setRange('deharshIntensity', MASTERING_DEFAULTS.deharshIntensity, 'deharshIntensityValue', (v) => `${v}%`);
+  setCheck('cleanLowEnd', MASTERING_DEFAULTS.cleanLowEnd);
+  setCheck('addPunch', MASTERING_DEFAULTS.addPunch);
+  setRange('stereoWidth', MASTERING_DEFAULTS.stereoWidth, 'stereoWidthValue', (v) => `${v}%`);
+  setCheck('centerBass', MASTERING_DEFAULTS.centerBass);
+  setCheck('cutMud', MASTERING_DEFAULTS.cutMud);
+  setCheck('addAir', MASTERING_DEFAULTS.addAir);
+  setCheck('tapeWarmth', MASTERING_DEFAULTS.tapeWarmth);
+  setCheck('normalizeLoudness', MASTERING_DEFAULTS.normalizeLoudness);
+  setRange('targetLufs', MASTERING_DEFAULTS.targetLufs, 'targetLufsValue', (v) => `${v} LUFS`);
+  setCheck('truePeakLimit', MASTERING_DEFAULTS.truePeakLimit);
+  setCheck('ditherNoiseShaping', MASTERING_DEFAULTS.ditherNoiseShaping);
+
+  if (resetLevelMatch) {
+    setCheck('levelMatchBtn', false);
+  }
+
+  // Output format preset (Studio: 48kHz / 24-bit)
+  const defaultOutputBtn = typeof document !== 'undefined'
+    ? document.querySelector(`.output-preset-btn[data-preset="${MASTERING_DEFAULTS.outputPreset}"]`)
+    : null;
+  if (defaultOutputBtn) {
+    defaultOutputBtn.click();
+  } else {
+    const rateEl = getEl('sampleRate') || sampleRate;
+    const depthEl = getEl('bitDepth') || bitDepth;
+    if (rateEl) {
+      rateEl.value = String(MASTERING_DEFAULTS.sampleRate);
+      rateEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (depthEl) {
+      depthEl.value = String(MASTERING_DEFAULTS.bitDepth);
+      depthEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    updateOutputPresetButtons(outputPresets);
+  }
+
+  // EQ preset (Flat: 0 / 0 / 0 / 0 / 0)
+  const defaultEqBtn = typeof document !== 'undefined'
+    ? document.querySelector(`.preset-btn[data-preset="${MASTERING_DEFAULTS.eqPreset}"]`)
+    : null;
+  if (defaultEqBtn) {
+    defaultEqBtn.click();
+  } else {
+    const preset = eqPresets[MASTERING_DEFAULTS.eqPreset] || eqPresets.flat;
+    applyEQPreset(preset);
+  }
+
+  if (onSettingsApplied) onSettingsApplied(getCurrentSettings());
 }
 
 // ============================================================================
@@ -132,7 +270,8 @@ export function initFaders(callbacks = {}) {
   faders.inputGain = new Fader('#inputGainFader', {
     min: -12,
     max: 12,
-    value: 0,
+    value: MASTERING_DEFAULTS.inputGain,
+    defaultValue: MASTERING_DEFAULTS.inputGain,
     step: 0.5,
     label: 'Input',
     unit: 'dB',
@@ -153,7 +292,8 @@ export function initFaders(callbacks = {}) {
   faders.ceiling = new Fader('#ceilingFader', {
     min: -6,
     max: 0,
-    value: -1,
+    value: MASTERING_DEFAULTS.truePeakCeiling,
+    defaultValue: MASTERING_DEFAULTS.truePeakCeiling,
     step: 0.5,
     label: 'Ceiling',
     unit: 'dB',
@@ -184,6 +324,7 @@ export function initFaders(callbacks = {}) {
       min: -12,
       max: 12,
       value: eqValues[stateKey],
+      defaultValue: 0,
       step: 0.5,
       label: label,
       unit: 'dB',

@@ -919,6 +919,14 @@ button:active:not(:disabled) {
   border-bottom: none;
 }
 
+.slider-row.disabled {
+  opacity: 0.45;
+}
+
+.slider-row.disabled input[type="range"] {
+  cursor: not-allowed;
+}
+
 .slider-row input[type="range"] {
   flex: 1;
   height: 4px;

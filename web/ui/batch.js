@@ -4,6 +4,8 @@
  * and saves mastered WAVs to a chosen output folder (or browser downloads).
  */
 
+import { applyDefaultSettings } from './controls.js';
+
 let initialized = false;
 
 export function initBatchMastering() {
@@ -128,9 +130,9 @@ export function initBatchMastering() {
         <button type="button" id="batchStopBtn" class="batch-btn danger" disabled>${ICONS.stop}<span>Stop</span></button>
       </div>
       <div class="batch-options">
-        <label class="batch-check" title="Reset Quick Fix, Stereo, Polish, Loudness, Studio 48kHz/24-bit, and AI Fix EQ to default before starting">
+        <label class="batch-check" title="Reset all mastering settings to default (Flat EQ + Studio 48kHz/24-bit) before starting">
           <input type="checkbox" id="batchDefaultsCheck" checked />
-          <span>Use default settings (AI Fix EQ + Studio 48kHz/24-bit)</span>
+          <span>Use default settings (Flat EQ + Studio 48kHz/24-bit)</span>
         </label>
       </div>
       <div id="batchProgressWrap" class="batch-progress-wrap" style="display:none;">
@@ -229,41 +231,7 @@ export function initBatchMastering() {
   }
 
   const applyDefaultMasteringSettings = () => {
-    const setCheck = (id, checked) => {
-      const el = document.getElementById(id);
-      if (el && el.checked !== checked) {
-        el.checked = checked;
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    };
-    const setRange = (id, value) => {
-      const el = document.getElementById(id);
-      if (el && String(el.value) !== String(value)) {
-        el.value = String(value);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    };
-
-    setCheck('glueCompression', false);
-    setCheck('deharsh', true);
-    setCheck('cleanLowEnd', true);
-    setCheck('addPunch', true);
-    setRange('stereoWidth', 100);
-    setCheck('centerBass', true);
-    setCheck('cutMud', false);
-    setCheck('addAir', true);
-    setCheck('tapeWarmth', true);
-    setCheck('normalizeLoudness', true);
-    setRange('targetLufs', -14);
-    setCheck('truePeakLimit', true);
-    setCheck('levelMatchBtn', false);
-
-    const studioBtn = document.querySelector('.output-preset-btn[data-preset="studio"]');
-    if (studioBtn) studioBtn.click();
-
-    const aiFixBtn = document.querySelector('.preset-btn[data-preset="aifix"]');
-    if (aiFixBtn) aiFixBtn.click();
+    applyDefaultSettings({ resetLevelMatch: true });
   };
 
   const waitForCondition = (predicate, timeoutMs = 120_000, intervalMs = 80) =>

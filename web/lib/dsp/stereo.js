@@ -10,27 +10,28 @@
  * - Stereo balance adjustment
  */
 
+import { STEREO_CROSSOVER_HZ } from './constants.js';
 import { dbToLinear, linearToDb } from './utils.js';
 
 /**
  * Default stereo processing settings
  */
 export const STEREO_DEFAULTS = {
-  WIDTH: 1.0,           // 0 = mono, 1 = normal, 2 = extra wide
-  BASS_MONO: true,      // Enable bass mono
-  BASS_FREQ: 200,       // Frequency below which to mono
-  BALANCE: 0.0,         // -1 = left, 0 = center, 1 = right
-  MID_GAIN: 0,          // Mid channel gain in dB
-  SIDE_GAIN: 0,         // Side channel gain in dB
+  WIDTH: 1.0,                    // 0 = mono, 1 = normal, 2 = extra wide
+  BASS_MONO: true,               // Enable bass mono
+  BASS_FREQ: STEREO_CROSSOVER_HZ,// Frequency below which to mono (120 Hz)
+  BALANCE: 0.0,                  // -1 = left, 0 = center, 1 = right
+  MID_GAIN: 0,                   // Mid channel gain in dB
+  SIDE_GAIN: 0,                  // Side channel gain in dB
 };
 
 /**
  * Stereo width presets
  */
 export const STEREO_PRESETS = {
-  mono: { width: 0, bassMono: false, bassFreq: 200 },
-  narrow: { width: 0.5, bassMono: true, bassFreq: 200 },
-  normal: { width: 1.0, bassMono: true, bassFreq: 200 },
+  mono: { width: 0, bassMono: false, bassFreq: STEREO_CROSSOVER_HZ },
+  narrow: { width: 0.5, bassMono: true, bassFreq: STEREO_CROSSOVER_HZ },
+  normal: { width: 1.0, bassMono: true, bassFreq: STEREO_CROSSOVER_HZ },
   wide: { width: 1.3, bassMono: true, bassFreq: 150 },
   extraWide: { width: 1.6, bassMono: true, bassFreq: 120 },
   superWide: { width: 2.0, bassMono: true, bassFreq: 100 },
@@ -62,7 +63,7 @@ function calcHighpassCoeffs(sampleRate, frequency) {
 }
 
 /**
- * Apply biquad filter
+ * Apply biquad filter (single forward pass)
  */
 function applyFilter(samples, coeffs) {
   const output = new Float32Array(samples.length);
@@ -72,6 +73,35 @@ function applyFilter(samples, coeffs) {
 
   for (let i = 0; i < samples.length; i++) {
     const x0 = samples[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+
+    output[i] = y0;
+  }
+
+  return output;
+}
+
+/**
+ * Apply zero-phase 24 dB/oct Linkwitz-Riley highpass filter (forward + backward Butterworth).
+ * Keeps Mid and Side strictly phase-aligned across the crossover so mono summation
+ * and stereo imaging stay free of phase shifts or frequency-response dips.
+ */
+function applyZeroPhaseHighpass(samples, coeffs) {
+  const n = samples.length;
+  if (n === 0) return new Float32Array(0);
+
+  const forward = applyFilter(samples, coeffs);
+  const output = new Float32Array(n);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  const { b0, b1, b2, a1, a2 } = coeffs;
+
+  for (let i = n - 1; i >= 0; i--) {
+    const x0 = forward[i];
     const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
 
     x2 = x1;
@@ -169,11 +199,11 @@ export class StereoProcessor {
 
     if (onProgress) onProgress(0.2);
 
-    // Apply bass mono (highpass filter on side channel)
+    // Apply bass mono (zero-phase LR4 highpass filter on side channel)
     let processedSide = side;
     if (this.bassMono && this.bassFreq > 0) {
       const hpCoeffs = calcHighpassCoeffs(buffer.sampleRate, this.bassFreq);
-      processedSide = applyFilter(side, hpCoeffs);
+      processedSide = applyZeroPhaseHighpass(side, hpCoeffs);
     }
 
     if (onProgress) onProgress(0.4);
@@ -233,7 +263,13 @@ export class StereoProcessor {
  * @param {Function} onProgress - Progress callback
  * @returns {AudioBuffer} Processed audio buffer
  */
-export function adjustStereoWidth(buffer, width = 1.0, bassMono = true, bassFreq = 200, onProgress = null) {
+export function adjustStereoWidth(
+  buffer,
+  width = STEREO_DEFAULTS.WIDTH,
+  bassMono = STEREO_DEFAULTS.BASS_MONO,
+  bassFreq = STEREO_DEFAULTS.BASS_FREQ,
+  onProgress = null
+) {
   const processor = new StereoProcessor({ width, bassMono, bassFreq });
   return processor.process(buffer, onProgress);
 }
@@ -263,13 +299,13 @@ export function stereoToMono(buffer, onProgress = null) {
  * Widen stereo image
  */
 export function widenStereo(buffer, amount = 1.3, onProgress = null) {
-  return adjustStereoWidth(buffer, amount, true, 200, onProgress);
+  return adjustStereoWidth(buffer, amount, true, STEREO_DEFAULTS.BASS_FREQ, onProgress);
 }
 
 /**
  * Apply bass mono (mono bass, stereo highs)
  */
-export function applyBassMono(buffer, frequency = 200, onProgress = null) {
+export function applyBassMono(buffer, frequency = STEREO_DEFAULTS.BASS_FREQ, onProgress = null) {
   return adjustStereoWidth(buffer, 1.0, true, frequency, onProgress);
 }
 

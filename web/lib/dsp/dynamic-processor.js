@@ -12,6 +12,7 @@
  */
 
 import { FFTProcessor } from './fft.js';
+import { DEHARSH_DEFAULTS } from './constants.js';
 import { linearToDb, dbToLinear } from './utils.js';
 
 /**
@@ -174,67 +175,127 @@ const DEFAULT_BANDS = [
 ];
 
 /**
- * Resonance detector for dynamic EQ behavior
- * Finds peaks that stick out from the average spectrum
+ * Resonance detector for dynamic EQ behavior.
+ * Detects persistent narrowband spectral peaks that protrude significantly
+ * above their local frequency neighborhood while ignoring broadband energy
+ * (cymbals, hi-hats) and brief transients (snare hits, vocal consonants).
  */
 class ResonanceDetector {
-  constructor(numBins, smoothingFactor = 0.3) {
+  constructor(numBins, options = {}) {
     this.numBins = numBins;
-    this.smoothingFactor = smoothingFactor;
-    this.averageSpectrum = new Float32Array(numBins);
-    this.peakSpectrum = new Float32Array(numBins);
+    const opts = typeof options === 'number'
+      ? { smoothingFactor: options }
+      : (options || {});
+
+    this.fftSize = opts.fftSize || (numBins * 2);
+    this.neighborRadius = opts.neighborRadius ?? 14;
+    this.excludeRadius = opts.excludeRadius ?? 2;
+    this.prominenceThreshold = opts.prominenceThreshold ?? 2.4; // ~+7.6 dB above local spectral neighbors
+    this.prominenceRange = opts.prominenceRange ?? 3.0;         // Full resonance at threshold + range
+    this.minBinLevel = opts.minBinLevel ?? 0.002;               // ~-54 dBFS noise-floor gate
+    this.magAttackMs = opts.magAttackMs ?? 28;
+    this.magReleaseMs = opts.magReleaseMs ?? 90;
+    this.resAttackMs = opts.resAttackMs ?? 35;
+    this.resReleaseMs = opts.resReleaseMs ?? 110;
+
+    // Default frame rate assuming 48kHz / 512 hop until configured by setFrameRate()
+    this.setFrameRate(48000 / 512);
+
+    this.smoothedSpectrum = new Float32Array(numBins);
+    this.resonanceEnvelope = new Float32Array(numBins);
+    this.prefixSum = new Float32Array(numBins + 1);
     this.initialized = false;
   }
 
   /**
-   * Analyze spectrum and detect resonant peaks
+   * Configure time constants for the actual STFT frame rate (sampleRate / hopSize)
+   * @param {number} frameRate
+   */
+  setFrameRate(frameRate) {
+    const safeRate = Math.max(1, frameRate);
+    this.magAttackCoef = Math.exp(-1 / Math.max(1e-6, safeRate * this.magAttackMs / 1000));
+    this.magReleaseCoef = Math.exp(-1 / Math.max(1e-6, safeRate * this.magReleaseMs / 1000));
+    this.resAttackCoef = Math.exp(-1 / Math.max(1e-6, safeRate * this.resAttackMs / 1000));
+    this.resReleaseCoef = Math.exp(-1 / Math.max(1e-6, safeRate * this.resReleaseMs / 1000));
+  }
+
+  /**
+   * Analyze spectrum and detect persistent narrowband resonant peaks
    * @param {Float32Array} magnitudes - Current frame magnitudes
    * @returns {Float32Array} Resonance amounts (0-1) per bin
    */
   analyze(magnitudes) {
     const resonance = new Float32Array(this.numBins);
+    const normScale = 1 / Math.max(1, this.fftSize * 0.25);
 
     if (!this.initialized) {
-      // First frame - initialize averages
       for (let i = 0; i < this.numBins; i++) {
-        this.averageSpectrum[i] = magnitudes[i];
-        this.peakSpectrum[i] = magnitudes[i];
+        this.smoothedSpectrum[i] = magnitudes[i];
+        this.resonanceEnvelope[i] = 0;
       }
       this.initialized = true;
       return resonance;
     }
 
-    // Update running average and detect peaks
+    // 1. Temporally smooth per-bin magnitudes (ignores brief transient spikes)
     for (let i = 0; i < this.numBins; i++) {
       const mag = magnitudes[i];
+      const prev = this.smoothedSpectrum[i];
+      const coef = mag > prev ? this.magAttackCoef : this.magReleaseCoef;
+      this.smoothedSpectrum[i] = coef * prev + (1 - coef) * mag;
+    }
 
-      // Exponential smoothing for average
-      this.averageSpectrum[i] =
-        this.smoothingFactor * mag +
-        (1 - this.smoothingFactor) * this.averageSpectrum[i];
+    // 2. Prefix sums over smoothed spectrum for O(N) local neighborhood baseline
+    this.prefixSum[0] = 0;
+    for (let i = 0; i < this.numBins; i++) {
+      this.prefixSum[i + 1] = this.prefixSum[i] + this.smoothedSpectrum[i];
+    }
 
-      // Peak tracking (slow decay)
-      if (mag > this.peakSpectrum[i]) {
-        this.peakSpectrum[i] = mag;
-      } else {
-        this.peakSpectrum[i] *= 0.999; // Slow decay
+    const r = this.neighborRadius;
+    const ex = this.excludeRadius;
+
+    // 3. Measure spectral prominence above neighboring bins + smooth persistence envelope
+    for (let i = 0; i < this.numBins; i++) {
+      const sMag = this.smoothedSpectrum[i];
+      let rawRes = 0;
+
+      if (sMag * normScale > this.minBinLevel) {
+        const leftStart = Math.max(0, i - r);
+        const leftEnd = Math.max(leftStart, i - ex); // exclusive
+        const rightStart = Math.min(this.numBins, i + ex + 1);
+        const rightEnd = Math.min(this.numBins, i + r + 1); // exclusive
+
+        const count = (leftEnd - leftStart) + (rightEnd - rightStart);
+        if (count > 0) {
+          const sum =
+            (this.prefixSum[leftEnd] - this.prefixSum[leftStart]) +
+            (this.prefixSum[rightEnd] - this.prefixSum[rightStart]);
+          const localAvg = sum / count;
+
+          if (localAvg > 1e-10) {
+            const prominence = sMag / localAvg;
+            if (prominence > this.prominenceThreshold) {
+              rawRes = Math.min(1, (prominence - this.prominenceThreshold) / this.prominenceRange);
+            }
+          }
+        }
       }
 
-      // Resonance = how much current exceeds average
-      const avg = this.averageSpectrum[i];
-      if (avg > 1e-10 && mag > avg * 1.5) {
-        // More than 1.5x average = resonant
-        const excess = mag / avg;
-        resonance[i] = Math.min(1, (excess - 1.5) / 2); // Normalize 1.5-3.5x to 0-1
-      }
+      // Smooth resonance persistence so only sustained resonances engage deeply
+      const prevRes = this.resonanceEnvelope[i];
+      const resCoef = rawRes > prevRes ? this.resAttackCoef : this.resReleaseCoef;
+      const nextRes = resCoef * prevRes + (1 - resCoef) * rawRes;
+      this.resonanceEnvelope[i] = nextRes;
+      resonance[i] = nextRes;
     }
 
     return resonance;
   }
 
   reset() {
-    this.averageSpectrum.fill(0);
-    this.peakSpectrum.fill(0);
+    this.smoothedSpectrum.fill(0);
+    this.resonanceEnvelope.fill(0);
+    this.prefixSum.fill(0);
     this.initialized = false;
   }
 }
@@ -254,7 +315,18 @@ export class HybridDynamicProcessor {
 
     // Processing components
     this.processor = new FFTProcessor(this.fftSize, this.hopSize);
-    this.resonanceDetector = new ResonanceDetector(this.numBins);
+    this.resonanceDetector = new ResonanceDetector(this.numBins, {
+      fftSize: this.fftSize,
+      ...(options.resonanceOptions || {})
+    });
+
+    // Exact Parseval normalization factor for Hann-windowed DFT -> true dBFS band RMS
+    let windowEnergy = 0;
+    for (let i = 0; i < this.processor.window.length; i++) {
+      const w = this.processor.window[i];
+      windowEnergy += w * w;
+    }
+    this.parsevalScale = 1 / Math.max(1e-12, this.fftSize * windowEnergy);
 
     // Band configuration (deep copy to allow modification)
     this.bands = JSON.parse(JSON.stringify(options.bands || DEFAULT_BANDS));
@@ -271,9 +343,15 @@ export class HybridDynamicProcessor {
     this.dynamicEqEnabled = options.dynamicEqEnabled ?? true;
     this.dynamicEqSensitivity = options.dynamicEqSensitivity ?? 0.5;
     this.dynamicEqMaxCut = options.dynamicEqMaxCut ?? -12; // Max cut in dB
+    this.dynamicEqMinFreq = options.dynamicEqMinFreq ?? 0;
+    this.dynamicEqMaxFreq = options.dynamicEqMaxFreq ?? 20000;
 
-    // AI artifact targeting
+    // AI artifact targeting & reduction caps
     this.aiArtifactMode = options.aiArtifactMode ?? true;
+    this.aiArtifactWeight = options.aiArtifactWeight ?? 0.3;
+    this.maxBandReductionDb = options.maxBandReductionDb ?? -24;
+    this.maxTotalReductionDb = options.maxTotalReductionDb ?? -24;
+    this.smoothBinGains = options.smoothBinGains ?? false;
   }
 
   /**
@@ -288,6 +366,7 @@ export class HybridDynamicProcessor {
 
     this.sampleRate = sampleRate;
     const frameRate = sampleRate / this.hopSize;
+    this.resonanceDetector.setFrameRate(frameRate);
     this.bandEnvelopes = [];
     this.bandCompressors = [];
 
@@ -320,37 +399,34 @@ export class HybridDynamicProcessor {
    */
   _computeBinGains(magnitudes, sampleRate) {
     const gains = new Float32Array(this.numBins);
-    gains.fill(1); // Start with unity gain
+    const gainsDb = new Float32Array(this.numBins);
 
-    // 1. Compute band energies
-    const bandEnergies = new Float32Array(this.bands.length);
-    const bandBinCounts = new Float32Array(this.bands.length);
-
+    // 1. Compute true Parseval-normalized band RMS (calibrated to dBFS)
+    const bandPower = new Float32Array(this.bands.length);
     for (let bin = 0; bin < this.numBins; bin++) {
       const freq = this.processor.binToFrequency(bin, sampleRate);
       const bandIdx = this._getBandForFreq(freq);
-      bandEnergies[bandIdx] += magnitudes[bin] * magnitudes[bin];
-      bandBinCounts[bandIdx]++;
+      const magSq = magnitudes[bin] * magnitudes[bin];
+      // Positive-frequency bins mirror their negative-frequency conjugate; DC does not
+      const weight = bin === 0 ? 1 : 2;
+      bandPower[bandIdx] += weight * magSq * this.parsevalScale;
     }
 
-    // RMS per band
+    const bandRms = new Float32Array(this.bands.length);
     for (let i = 0; i < this.bands.length; i++) {
-      if (bandBinCounts[i] > 0) {
-        bandEnergies[i] = Math.sqrt(bandEnergies[i] / bandBinCounts[i]);
-      }
+      bandRms[i] = Math.sqrt(bandPower[i]);
     }
 
-    // 2. Compute compression gain per band
+    // 2. Compute capped compression gain per band
     const bandGainsDb = new Float32Array(this.bands.length);
     for (let i = 0; i < this.bands.length; i++) {
       if (!this.bands[i].enabled) continue;
 
-      const energyDb = linearToDb(bandEnergies[i]);
-      const envelope = this.bandEnvelopes[i].process(bandEnergies[i]);
+      const envelope = this.bandEnvelopes[i].process(bandRms[i]);
       const envelopeDb = linearToDb(envelope);
 
-      // Use envelope for compression calculation (smoother)
-      bandGainsDb[i] = this.bandCompressors[i].computeGainDb(envelopeDb);
+      const rawGainDb = this.bandCompressors[i].computeGainDb(envelopeDb);
+      bandGainsDb[i] = Math.max(this.maxBandReductionDb, Math.min(0, rawGainDb));
     }
 
     // 3. Resonance detection for dynamic EQ
@@ -359,28 +435,43 @@ export class HybridDynamicProcessor {
       resonance = this.resonanceDetector.analyze(magnitudes);
     }
 
-    // 4. Apply gains per bin
+    // 4. Combine band compression + resonance dynamic EQ per bin with hard reduction cap
     for (let bin = 0; bin < this.numBins; bin++) {
       const freq = this.processor.binToFrequency(bin, sampleRate);
       const bandIdx = this._getBandForFreq(freq);
 
-      // Start with multiband compression gain
       let gainDb = bandGainsDb[bandIdx];
 
-      // Add dynamic EQ cut for resonant peaks
-      if (this.dynamicEqEnabled && resonance[bin] > 0) {
+      if (
+        this.dynamicEqEnabled &&
+        freq >= this.dynamicEqMinFreq &&
+        freq <= this.dynamicEqMaxFreq &&
+        resonance[bin] > 0
+      ) {
         const dynEqCut = this.dynamicEqMaxCut * resonance[bin] * this.dynamicEqSensitivity;
         gainDb += dynEqCut;
       }
 
-      // AI artifact mode: extra sensitivity in problematic range
-      if (this.aiArtifactMode && freq >= 5000 && freq <= 12000) {
-        // Additional compression in AI artifact range (add extra dB reduction, not multiply)
-        gainDb += gainDb * 0.3; // 30% more reduction (if gainDb is -6, becomes -7.8)
+      if (this.aiArtifactMode && freq >= 5000 && freq <= 12000 && gainDb < 0) {
+        gainDb += gainDb * this.aiArtifactWeight;
       }
 
-      // Convert to linear gain
-      gains[bin] = dbToLinear(gainDb);
+      gainsDb[bin] = Math.max(this.maxTotalReductionDb, Math.min(0, gainDb));
+    }
+
+    // 5. Optional light 3-bin spectral smoothing to avoid sharp frequency discontinuities
+    if (this.smoothBinGains) {
+      for (let bin = 0; bin < this.numBins; bin++) {
+        const prev = bin > 0 ? gainsDb[bin - 1] : gainsDb[bin];
+        const curr = gainsDb[bin];
+        const next = bin + 1 < this.numBins ? gainsDb[bin + 1] : gainsDb[bin];
+        const smoothedDb = 0.2 * prev + 0.6 * curr + 0.2 * next;
+        gains[bin] = dbToLinear(smoothedDb);
+      }
+    } else {
+      for (let bin = 0; bin < this.numBins; bin++) {
+        gains[bin] = dbToLinear(gainsDb[bin]);
+      }
     }
 
     return gains;
@@ -590,21 +681,84 @@ export class HybridDynamicProcessor {
   }
 
   /**
-   * Create preset for mastering (transparent)
+   * Create conservative preset for mastering (Conservative V2).
+   * Targets persistent harsh resonances and upper-mid/high AI artefacts
+   * without squashing bass, low-mids, cymbals, or brief transients.
+   *
+   * @param {number} [intensity=DEHARSH_DEFAULTS.INTENSITY] - User intensity 0..100 (default 35%)
    * @returns {HybridDynamicProcessor}
    */
-  static createMasteringPreset() {
-    return new HybridDynamicProcessor({
-      dynamicEqSensitivity: 0.35,  // Musical dynamic resonance taming
-      dynamicEqMaxCut: -4.5,       // Surgical peak cuts without dulling mix
-      aiArtifactMode: true,        // Target 5-12kHz AI sizzle/swirl
-      dryWetMix: 0.45,             // Balanced parallel transparency
-      bands: DEFAULT_BANDS.map(band => ({
+  static createMasteringPreset(intensity = DEHARSH_DEFAULTS.INTENSITY) {
+    const clampedIntensity = Number.isFinite(Number(intensity))
+      ? Math.max(DEHARSH_DEFAULTS.MIN_INTENSITY, Math.min(DEHARSH_DEFAULTS.MAX_INTENSITY, Number(intensity)))
+      : DEHARSH_DEFAULTS.INTENSITY;
+    const t = clampedIntensity / 100;
+
+    if (t <= 0) {
+      return new HybridDynamicProcessor({
+        dynamicEqEnabled: false,
+        aiArtifactMode: false,
+        dryWetMix: 1.0,
+        maxBandReductionDb: 0,
+        maxTotalReductionDb: 0,
+        bands: DEFAULT_BANDS.map(band => ({ ...band, enabled: false }))
+      });
+    }
+
+    const masteringBands = DEFAULT_BANDS.map(band => {
+      if (band.name === 'presence') {
+        return {
+          ...band,
+          attackMs: 24,                 // Let brief snare/vocal transients through
+          releaseMs: 110,
+          thresholdDb: -15 - 5 * t,     // -16.75 dBFS at 35%, -20 dBFS at 100%
+          ratio: 1.3 + 0.9 * t,         // 1.62:1 at 35%, 2.2:1 at 100%
+          kneeDb: 8,
+          enabled: true
+        };
+      }
+      if (band.name === 'brilliance') {
+        return {
+          ...band,
+          attackMs: 22,                 // Preserve cymbal/hi-hat stick transient
+          releaseMs: 100,
+          thresholdDb: -17 - 5 * t,     // -18.75 dBFS at 35%, -22 dBFS at 100%
+          ratio: 1.35 + 1.05 * t,       // 1.72:1 at 35%, 2.4:1 at 100%
+          kneeDb: 8,
+          enabled: true
+        };
+      }
+      if (band.name === 'mid') {
+        return {
+          ...band,
+          attackMs: 28,
+          releaseMs: 120,
+          thresholdDb: -13 - 4 * t,     // Only engages on very dense/harsh upper-mids
+          ratio: 1.15 + 0.45 * t,       // 1.31:1 at 35%, 1.6:1 at 100%
+          kneeDb: 10,
+          enabled: true
+        };
+      }
+      // Leave sub, bass, lowMid, and 12-20kHz air untouched to preserve tonal balance & low-end weight
+      return {
         ...band,
-        thresholdDb: band.thresholdDb + 6,
-        kneeDb: band.kneeDb + 4,
-        ratio: Math.max(1.5, band.ratio - 1.5)
-      }))
+        enabled: false
+      };
+    });
+
+    return new HybridDynamicProcessor({
+      dynamicEqEnabled: true,
+      dynamicEqMinFreq: 2000,                  // Focus resonance taming on 2-12kHz harshness zone
+      dynamicEqMaxFreq: 12000,
+      dynamicEqSensitivity: 0.3 + 0.55 * t,    // ~0.49 at 35%, 0.85 at 100%
+      dynamicEqMaxCut: -(1.5 + 3.5 * t),       // -2.73 dB max resonance cut at 35%, -5.0 dB at 100%
+      aiArtifactMode: true,
+      aiArtifactWeight: 0.15,                  // Gentle 15% weighting in 5-12kHz AI sizzle band
+      maxBandReductionDb: -(1.2 + 2.8 * t),    // Hard band cap: -2.18 dB at 35%, -4.0 dB at 100%
+      maxTotalReductionDb: -(2.0 + 4.0 * t),   // Hard total cap: -3.4 dB at 35%, -6.0 dB at 100%
+      smoothBinGains: true,
+      dryWetMix: 1.0,                          // Phase-coherent unity on untouched bins
+      bands: masteringBands
     });
   }
 }
@@ -614,16 +768,17 @@ export class HybridDynamicProcessor {
  * @param {AudioBuffer} buffer - Input audio
  * @param {string} preset - 'gentle', 'aggressive', or 'mastering'
  * @param {Function} onProgress - Progress callback
+ * @param {Object} [options] - Optional processor overrides (e.g. { intensity })
  * @returns {AudioBuffer} Processed audio
  */
-export function processHybridDynamic(buffer, preset = 'gentle', onProgress = null) {
+export function processHybridDynamic(buffer, preset = 'gentle', onProgress = null, options = {}) {
   let processor;
   switch (preset) {
     case 'aggressive':
       processor = HybridDynamicProcessor.createAggressivePreset();
       break;
     case 'mastering':
-      processor = HybridDynamicProcessor.createMasteringPreset();
+      processor = HybridDynamicProcessor.createMasteringPreset(options?.intensity);
       break;
     case 'gentle':
     default:

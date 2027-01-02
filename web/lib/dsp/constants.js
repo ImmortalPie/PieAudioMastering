@@ -28,9 +28,19 @@ export const LIMITER_DEFAULTS = {
   CEILING_LINEAR: 0.891,    // Math.pow(10, -1/20)
   LOOKAHEAD_MS: 3,          // Lookahead time in ms
   RELEASE_MS: 100,          // Release time in ms
-  KNEE_DB: 3,               // Soft knee width in dB
+  KNEE_DB: 0.5,             // Narrow soft knee (only top 0.5 dB near ceiling to avoid unnecessary waveshaping)
   PRESERVE_TRANSIENTS: true // Enable transient preservation
 };
+
+// Default De-harsh settings (Conservative V2)
+export const DEHARSH_DEFAULTS = {
+  INTENSITY: 35,            // Subtle default intensity (0-100%)
+  MIN_INTENSITY: 0,
+  MAX_INTENSITY: 100
+};
+
+// Default Mono Bass crossover frequency (Hz)
+export const STEREO_CROSSOVER_HZ = 120;
 
 // Exciter defaults
 export const EXCITER_DEFAULTS = {
@@ -47,3 +57,42 @@ export const AUDIO_DEFAULTS = {
   BIT_DEPTH: 24,
   TARGET_LUFS: -14
 };
+
+// Canonical default mastering settings (Conservative V2)
+// Single source of truth for single-track UI, live preview, export, batch mastering, and reset.
+export const MASTERING_DEFAULTS = Object.freeze({
+  inputGain: 0,
+  deharsh: true,
+  deharshIntensity: DEHARSH_DEFAULTS.INTENSITY,
+  addAir: false,
+  tapeWarmth: false,
+  addPunch: false,
+  cleanLowEnd: true,
+  cutMud: false,
+  eqPreset: 'flat',
+  eqLow: 0,
+  eqLowMid: 0,
+  eqMid: 0,
+  eqHighMid: 0,
+  eqHigh: 0,
+  glueCompression: false,
+  stereoWidth: 100,
+  centerBass: true,
+  monoBassFreq: STEREO_CROSSOVER_HZ,
+  normalizeLoudness: true,
+  targetLufs: AUDIO_DEFAULTS.TARGET_LUFS,
+  truePeakLimit: true,
+  truePeakCeiling: LIMITER_DEFAULTS.CEILING_DB,
+  outputPreset: 'studio',
+  sampleRate: AUDIO_DEFAULTS.SAMPLE_RATE,
+  bitDepth: AUDIO_DEFAULTS.BIT_DEPTH,
+  ditherNoiseShaping: false
+});
+
+/**
+ * Return a fresh mutable copy of the canonical default mastering settings.
+ * @returns {Object}
+ */
+export function createDefaultMasteringSettings() {
+  return { ...MASTERING_DEFAULTS };
+}
